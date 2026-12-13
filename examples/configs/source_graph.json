@@ -1,0 +1,20 @@
+{
+    "name": "source_graph",
+    "nodes": [
+        { "id": "vsrc", "type": "video.source",
+          "params": { "width": 320, "height": 240, "fps": 30, "frames": 15 } },
+        { "id": "flip", "type": "video.flip", "params": { "axis": "horizontal" } },
+        { "id": "vout", "type": "video.passthrough" },
+        { "id": "asrc", "type": "audio.source",
+          "params": { "samplerate": 48000, "channels": 2, "samplesPerFrame": 960,
+                      "frames": 15, "frequency": 440 } },
+        { "id": "gain", "type": "audio.gain", "params": { "gain": 0.5 } },
+        { "id": "aout", "type": "audio.passthrough" }
+    ],
+    "edges": [
+        { "from": "vsrc", "to": "flip" },
+        { "from": "flip", "to": "vout" },
+        { "from": "asrc", "to": "gain" },
+        { "from": "gain", "to": "aout" }
+    ]
+}

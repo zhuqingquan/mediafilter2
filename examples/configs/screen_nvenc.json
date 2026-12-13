@@ -1,0 +1,12 @@
+{
+    "name": "screen_nvenc",
+    "nodes": [
+        { "id": "screen", "type": "video.screen",
+          "params": { "fps": 60, "frames": 300, "buffers": 4, "backend": "auto" } },
+        { "id": "enc", "type": "video.nvenc",
+          "params": { "fps": 60, "bitrateKbps": 8000, "gop": 120 } }
+    ],
+    "edges": [
+        { "from": "screen", "to": "enc" }
+    ]
+}

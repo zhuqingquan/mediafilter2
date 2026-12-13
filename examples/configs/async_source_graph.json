@@ -1,0 +1,14 @@
+{
+    "name": "async_source_graph",
+    "nodes": [
+        { "id": "cam", "type": "video.async_source",
+          "params": { "width": 320, "height": 240, "fps": 30, "frames": 60,
+                      "poolSize": 8, "bufferCapacity": 2 } },
+        { "id": "flip", "type": "video.flip", "params": { "axis": "horizontal" } },
+        { "id": "vout", "type": "video.passthrough" }
+    ],
+    "edges": [
+        { "from": "cam", "to": "flip" },
+        { "from": "flip", "to": "vout" }
+    ]
+}

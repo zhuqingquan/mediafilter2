@@ -1,0 +1,15 @@
+{
+    "name": "av_graph",
+    "nodes": [
+        { "id": "vin",  "type": "video.passthrough", "inputCapacity": 8, "outputCapacity": 8 },
+        { "id": "flip", "type": "video.flip", "params": { "axis": "horizontal" } },
+        { "id": "vout", "type": "video.passthrough" },
+        { "id": "ain",  "type": "audio.gain", "params": { "gain": 0.5 } },
+        { "id": "aout", "type": "audio.passthrough" }
+    ],
+    "edges": [
+        { "from": "vin",  "to": "flip" },
+        { "from": "flip", "to": "vout" },
+        { "from": "ain",  "to": "aout" }
+    ]
+}

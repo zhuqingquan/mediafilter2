@@ -1,0 +1,227 @@
+/*
+ * @file    test_runtime.cpp
+ * @brief   P0：RuntimePolicy / Clock / QueuePolicy / EOS 测试。
+ */
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "test_harness.h"
+
+#include "mediafilter2/mediafilter2.h"
+
+using namespace zMedia;
+
+namespace
+{
+
+VideoData::SPtr makeVideoFrame(int width = 32, int height = 16)
+{
+    auto picture = std::make_shared<PictureRaw>();
+    if (!picture->allocData(PICTURE_FORMAT(width, height, PIXFMT_E_I420)))
+        return nullptr;
+    return std::make_shared<VideoData>(picture);
+}
+
+size_t pullUntil(mediafilter_graph& graph, const std::string& port,
+                 std::vector<VideoData::SPtr>& out, size_t expected, int timeoutMs = 5000)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (out.size() < expected && std::chrono::steady_clock::now() < deadline)
+    {
+        graph.pullVideo(port, out, expected - out.size());
+        if (out.size() < expected)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return out.size();
+}
+
+const char* kSourceOutput = R"({
+    "executor": { "profile": "serial" },
+    "runtime": %s,
+    "nodes": [
+        { "id": "src", "type": "video.source",
+          "params": { "width": 32, "height": 16, "fps": %d, "frames": %d } },
+        { "id": "out", "type": "video.passthrough" }
+    ],
+    "edges": [ { "from": "src", "to": "out" } ]
+})";
+
+std::string sourceConfig(const std::string& runtime, int fps, int frames)
+{
+    char buffer[2048];
+    std::snprintf(buffer, sizeof(buffer), kSourceOutput, runtime.c_str(), fps, frames);
+    return buffer;
+}
+
+} // namespace
+
+TEST_CASE(runtime_policy_config_applied)
+{
+    const std::string config = sourceConfig(
+        R"({"mode":"throughput","batch":2,"queue":{"capacity":3,"policy":"drop-oldest"}})",
+        30, 5);
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.runtime().mode == PipelineMode::Throughput);
+    CHECK_EQ(graph.runtime().defaultBatch, size_t(2));
+    CHECK_EQ(graph.runtime().queueCapacity, size_t(3));
+    CHECK(graph.runtime().queuePolicy == QueuePolicy::DropOldest);
+
+    auto source = graph.videoFilter("src");
+    CHECK(source != nullptr);
+    if (source)
+    {
+        CHECK_EQ(source->inputCapacity(), size_t(3));
+        CHECK_EQ(source->outputCapacity(), size_t(3));
+        CHECK(source->queuePolicy() == QueuePolicy::DropOldest);
+    }
+}
+
+TEST_CASE(runtime_policy_invalid_rejected)
+{
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(!graph.loadFromJson(sourceConfig(R"({"rate":0})", 30, 1), &error));
+    CHECK(!error.empty());
+
+    error.clear();
+    CHECK(!graph.loadFromJson(sourceConfig(R"({"batch":0})", 30, 1), &error));
+    CHECK(!error.empty());
+
+    error.clear();
+    CHECK(!graph.loadFromJson(
+        sourceConfig(R"({"queue":{"policy":"bogus"}})", 30, 1), &error));
+    CHECK(!error.empty());
+}
+
+TEST_CASE(queue_policy_block_drop_oldest_drop_newest)
+{
+    auto frame1 = makeVideoFrame();
+    auto frame2 = makeVideoFrame();
+    CHECK(frame1 != nullptr);
+    CHECK(frame2 != nullptr);
+
+    mediafilter<VideoData> filter("queue", 1, 4);
+    CHECK_EQ(filter.push(frame1), int(MF_SUCCESS));
+    CHECK_EQ(filter.push(frame2), int(MF_ERR_BUSY));
+    CHECK_EQ(filter.inputCount(), size_t(1));
+
+    filter.setQueuePolicy(QueuePolicy::DropOldest);
+    CHECK_EQ(filter.push(frame2), int(MF_SUCCESS));
+    CHECK_EQ(filter.inputCount(), size_t(1));
+    CHECK_EQ(filter.stats().droppedFrames, uint64_t(1));
+
+    filter.setQueuePolicy(QueuePolicy::DropNewest);
+    CHECK_EQ(filter.push(frame1), int(MF_SUCCESS));
+    CHECK_EQ(filter.inputCount(), size_t(1));
+    CHECK_EQ(filter.stats().droppedFrames, uint64_t(2));
+}
+
+TEST_CASE(runtime_throughput_ignores_source_fps)
+{
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(
+        sourceConfig(R"({"mode":"throughput"})", 1, 20), &error));
+    CHECK(graph.start());
+
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<VideoData::SPtr> frames;
+    CHECK_EQ(pullUntil(graph, "out", frames, 20), size_t(20));
+    const double elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+    // fps=1 的源如果按实时节拍需要 20s；throughput 应远小于 2s
+    CHECK(elapsed < 2.0);
+    CHECK(graph.waitForEos(2000));
+    CHECK(graph.isEos());
+    graph.stop();
+}
+
+TEST_CASE(runtime_playback_rate_is_faster_than_realtime)
+{
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(
+        sourceConfig(R"({"mode":"playback","rate":4.0})", 20, 10), &error));
+    CHECK(graph.start());
+
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<VideoData::SPtr> frames;
+    CHECK_EQ(pullUntil(graph, "out", frames, 10), size_t(10));
+    const double elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+    // 20fps 的 10 帧实时约 0.5s；4x 应明显更快（留出调度余量）
+    CHECK(elapsed < 0.4);
+    CHECK(graph.waitForEos(2000));
+    graph.stop();
+}
+
+TEST_CASE(runtime_eos_after_source_frames)
+{
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(
+        sourceConfig(R"({"mode":"throughput"})", 60, 8), &error));
+    CHECK(graph.start());
+    CHECK(graph.state() == PipelineState::Running);
+
+    std::vector<VideoData::SPtr> frames;
+    CHECK_EQ(pullUntil(graph, "out", frames, 8), size_t(8));
+    CHECK(graph.waitForEos(2000));
+    CHECK(graph.state() == PipelineState::Eos);
+    CHECK(graph.isEos());
+    graph.stop();
+    CHECK(graph.state() == PipelineState::Stopped);
+
+    CHECK(graph.start());
+    CHECK(graph.state() == PipelineState::Running);
+    graph.stop();
+}
+
+TEST_CASE(runtime_eos_per_stage_source)
+{
+    const char* config = R"({
+        "executor": { "profile": "per-stage" },
+        "runtime": { "mode": "throughput" },
+        "nodes": [
+            { "id": "src", "type": "video.async_source",
+              "params": { "width": 32, "height": 16, "fps": 200, "frames": 5,
+                          "poolSize": 4 } },
+            { "id": "out", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "src", "to": "out" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    std::vector<VideoData::SPtr> frames;
+    CHECK_EQ(pullUntil(graph, "out", frames, 5), size_t(5));
+    CHECK(graph.waitForEos(2000));
+    CHECK(graph.state() == PipelineState::Eos);
+    graph.stop();
+}
+
+TEST_CASE(media_clock_rate)
+{
+    media_clock clock;
+    clock.start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const int64_t realtime = clock.nowUs();
+    CHECK(realtime >= 10000);
+    CHECK(realtime < 200000);
+
+    clock.setRate(2.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const int64_t accelerated = clock.nowUs();
+    CHECK(accelerated > realtime + 20000);
+}

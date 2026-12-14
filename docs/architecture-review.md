@@ -497,7 +497,7 @@ class Graph {
 | # | 改动 | 收益 | 风险 |
 | --- | --- | --- | --- |
 | 1 | `MediaBuffer` + `BufferPool` + 引用计数 + COW；扇出零拷贝 **（首版已完成）** | 去掉每帧 malloc 与扇出深拷贝；4K 多分支可行 | 触及所有数据路径，需要兼容层 |
-| 2 | Executor 线程模型（inline/池/每 stage）+ 边队列 + 低延迟 profile（queue=1、batch=1）**（profile/每角色线程参数、可配置 batch、节点队列策略已落地；边级队列/延迟预算待做）** | 4K/多路可扩展；延迟从数百 ms 降到个位数帧 | 线程/队列调试复杂 |
+| 2 | Executor 线程模型（inline/池/每 stage）+ 边队列 + 低延迟 profile（queue=1、batch=1）**（profile/每角色线程参数、可配置 batch、节点队列策略、SPSC 节点队列已落地；Graph-owned 边队列/延迟预算待做）** | 4K/多路可扩展；延迟从数百 ms 降到个位数帧 | 线程/队列调试复杂 |
 | 3 | 统一时间基 + Clock + 音频主时钟 + 源 deadline 调度 + 丢帧策略 **（media_clock/源 pacing/rate 调度/队列丢帧已落地；音频主时钟与 A/V 同步待做）** | A/V 同步、低延迟可度量 | 需要改 source/sink 语义 |
 | 4 | EOS + Bus + 状态机（至少 PLAYING/PAUSED + error/eos） **（EOS/drain 状态已落地；Bus/PAUSED/ERROR 待做）** | 编解码/推流可正确收尾；错误可诊断 | API 变更 |
 | 5 | Benchmark + 延迟直方图 + 队列水位进 CI | 让「极致性能」可度量、可回归 | 需要目标硬件/场景 |

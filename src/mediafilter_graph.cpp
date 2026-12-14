@@ -228,6 +228,7 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
             }
 
             fromNode.downstream.push_back(toIndex);
+            ++nodes[toIndex].inDegree;
             toNode.upstream.push_back(fromIndex);
         }
     }
@@ -500,12 +501,38 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
                 else
                     return fail("runtime.queue.policy 必须是 block/drop-oldest/drop-newest");
             }
+
+            if (const json::JsonValue* backendValue = queueValue->find("backend"))
+            {
+                if (!backendValue->isString())
+                    return fail("runtime.queue.backend 必须是字符串");
+                const std::string backend = backendValue->asString();
+                if (backend == "mutex")
+                    runtime.queueBackend = QueueBackend::Mutex;
+                else if (backend == "spsc")
+                    runtime.queueBackend = QueueBackend::Spsc;
+                else
+                    return fail("runtime.queue.backend 必须是 mutex/spsc");
+            }
         }
     }
 
     std::string runtimeError;
     if (!runtime.valid(&runtimeError))
         return fail(runtimeError);
+
+    if (runtime.queueBackend == QueueBackend::Spsc
+        && executorConfig.profile != graph_executor::Profile::Serial
+        && executorConfig.profile != graph_executor::Profile::Inline
+        && executorConfig.profile != graph_executor::Profile::PerStage)
+    {
+        return fail("runtime.queue.backend=spsc 不支持 pool profile");
+    }
+    if (runtime.queueBackend == QueueBackend::Spsc
+        && runtime.queuePolicy == QueuePolicy::DropOldest)
+    {
+        return fail("runtime.queue.backend=spsc 不支持 drop-oldest；请用 mutex 或 latest 语义");
+    }
 
     for (Node& node : nodes)
     {
@@ -520,12 +547,16 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
             node.video->setInputCapacity(node.inputCapacity);
             node.video->setOutputCapacity(node.outputCapacity);
             node.video->setQueuePolicy(runtime.queuePolicy);
+            if (runtime.queueBackend == QueueBackend::Spsc && node.inDegree <= 1)
+                (void)node.video->setQueueBackend(QueueBackend::Spsc);
         }
         else if (node.audio)
         {
             node.audio->setInputCapacity(node.inputCapacity);
             node.audio->setOutputCapacity(node.outputCapacity);
             node.audio->setQueuePolicy(runtime.queuePolicy);
+            if (runtime.queueBackend == QueueBackend::Spsc && node.inDegree <= 1)
+                (void)node.audio->setQueueBackend(QueueBackend::Spsc);
         }
     }
 
@@ -964,6 +995,10 @@ bool mediafilter_graph::stageReady(size_t index) const
         return sourceDue(index) && outputCount(node) < node.outputCapacity;
     }
 
+    // 即使输出满、输入为空，也要允许 stageStep 先尝试把已有输出搬给下游；
+    // 否则 per-stage 在背压时会永远不调用 transferNode()。
+    if (outputCount(node) > 0)
+        return true;
     return inputCount(node) > 0 && outputCount(node) < node.outputCapacity;
 }
 

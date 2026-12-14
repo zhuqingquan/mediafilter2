@@ -148,6 +148,13 @@ if(MEDIAFILTER2_BUILD_BENCHMARKS)
     add_executable(mediafilter2_bench benchmarks/bench_pipeline.cpp)
     target_link_libraries(mediafilter2_bench PRIVATE mediafilter2 Threads::Threads)
 
+    add_executable(mediafilter2_lockfree_bench benchmarks/bench_lockfree.cpp)
+    target_link_libraries(mediafilter2_lockfree_bench PRIVATE mediafilter2 Threads::Threads)
+
+    add_executable(mediafilter2_graph_queue_bench benchmarks/bench_graph_queues.cpp)
+    target_link_libraries(mediafilter2_graph_queue_bench PRIVATE mediafilter2 Threads::Threads)
+    target_link_libraries(mediafilter2_lockfree_bench PRIVATE mediafilter2 Threads::Threads)
+
     add_executable(mediafilter2_buffer_bench benchmarks/bench_buffer.cpp)
     target_link_libraries(mediafilter2_buffer_bench PRIVATE mediafilter2 Threads::Threads)
 
@@ -159,6 +166,8 @@ if(MEDIAFILTER2_BUILD_BENCHMARKS)
     if(NOT MSVC)
         target_compile_options(mediafilter2_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_buffer_bench PRIVATE -Wall -Wextra)
+        target_compile_options(mediafilter2_lockfree_bench PRIVATE -Wall -Wextra)
+        target_compile_options(mediafilter2_graph_queue_bench PRIVATE -Wall -Wextra)
         if(TARGET mediafilter2_screen_nvenc_bench)
             target_compile_options(mediafilter2_screen_nvenc_bench PRIVATE -Wall -Wextra)
         endif()
@@ -185,6 +194,7 @@ if(MEDIAFILTER2_BUILD_TESTS)
         tests/test_async_source.cpp
         tests/test_executor.cpp
         tests/test_runtime.cpp
+        tests/test_lockfree.cpp
         tests/test_cuda_surface.cpp
         tests/test_screen_nvenc.cpp)
 

@@ -23,6 +23,13 @@ enum FilterResult : int
     MF_ERR_BUSY       = -100,  ///< 队列已满（背压）
 };
 
+/// 节点队列后端
+enum class QueueBackend
+{
+    Mutex = 0,  ///< 默认，兼容任意多生产者/多消费者
+    Spsc,       ///< 有界 SPSC RingBuffer；要求配置为单生产者/单消费者
+};
+
 /// 输入/输出队列满时的处理策略
 enum class QueuePolicy
 {

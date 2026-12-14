@@ -211,6 +211,108 @@ TEST_CASE(runtime_eos_per_stage_source)
     graph.stop();
 }
 
+TEST_CASE(runtime_spsc_backend_serial_pipeline)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "capacity": 64, "policy": "block", "backend": "spsc" } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" },
+            { "id": "c", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.videoFilter("a")->queueBackend() == QueueBackend::Spsc);
+    CHECK(graph.start());
+
+    const int count = 1000;
+    for (int i = 0; i < count; ++i)
+    {
+        auto frame = makeVideoFrame();
+        int result = MF_ERR_BUSY;
+        while (result == MF_ERR_BUSY)
+        {
+            result = graph.pushVideo("a", frame);
+            if (result == MF_ERR_BUSY)
+                std::this_thread::yield();
+        }
+
+        VideoData::SPtr output;
+        while (!graph.pullVideo("c", output))
+            std::this_thread::yield();
+    }
+
+    graph.stop();
+}
+
+TEST_CASE(runtime_spsc_backend_per_stage_pipeline)
+{
+    const char* config = R"({
+        "executor": { "profile": "per-stage" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "capacity": 64, "policy": "block", "backend": "spsc" } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" },
+            { "id": "c", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.videoFilter("b")->queueBackend() == QueueBackend::Spsc);
+    CHECK(graph.start());
+
+    const int count = 1000;
+    for (int i = 0; i < count; ++i)
+    {
+        auto frame = makeVideoFrame();
+        int result = MF_ERR_BUSY;
+        while (result == MF_ERR_BUSY)
+        {
+            result = graph.pushVideo("a", frame);
+            if (result == MF_ERR_BUSY)
+                std::this_thread::yield();
+        }
+
+        VideoData::SPtr output;
+        while (!graph.pullVideo("c", output))
+            std::this_thread::yield();
+    }
+
+    graph.stop();
+}
+
+TEST_CASE(runtime_spsc_multi_input_falls_back_to_mutex)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "capacity": 16, "policy": "block", "backend": "spsc" } },
+        "nodes": [
+            { "id": "va", "type": "video.passthrough" },
+            { "id": "vb", "type": "video.passthrough" },
+            { "id": "mix", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "va", "to": "mix" }, { "from": "vb", "to": "mix" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    // mix 有 2 个上游，不能安全使用 SPSC，自动退回 mutex
+    CHECK(graph.videoFilter("mix")->queueBackend() == QueueBackend::Mutex);
+    CHECK(graph.videoFilter("va")->queueBackend() == QueueBackend::Spsc);
+}
+
 TEST_CASE(media_clock_rate)
 {
     media_clock clock;

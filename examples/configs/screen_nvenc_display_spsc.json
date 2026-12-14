@@ -1,0 +1,55 @@
+{
+  "name": "screen_nvenc_display",
+  "executor": {
+    "profile": "per-stage"
+  },
+  "nodes": [
+    {
+      "id": "screen",
+      "type": "video.screen",
+      "params": {
+        "fps": 60,
+        "buffers": 4,
+        "backend": "auto",
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "enc",
+      "type": "video.nvenc",
+      "params": {
+        "fps": 60,
+        "bitrateKbps": 8000,
+        "gop": 120
+      }
+    },
+    {
+      "id": "display",
+      "type": "video.display",
+      "params": {
+        "width": 1280,
+        "height": 720,
+        "title": "mediafilter2 screen preview"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "screen",
+      "to": "enc"
+    },
+    {
+      "from": "screen",
+      "to": "display"
+    }
+  ],
+  "runtime": {
+    "mode": "realtime",
+    "queue": {
+      "capacity": 4,
+      "policy": "block",
+      "backend": "spsc"
+    }
+  }
+}

@@ -42,6 +42,7 @@ struct graph_executor::Impl
     Config config;
     mutable std::mutex mutex;
     std::condition_variable cv;  ///< wake / stop
+    std::atomic<uint64_t> wakeGeneration{0};
     std::atomic<bool> stop{false};
     std::atomic<bool> stopSources{false};
     std::atomic<bool> running{false};
@@ -103,9 +104,15 @@ struct graph_executor::Impl
 
     void waitFor(std::chrono::microseconds duration)
     {
+        waitFor(duration, wakeGeneration.load(std::memory_order_acquire));
+    }
+
+    void waitFor(std::chrono::microseconds duration, uint64_t generation)
+    {
         std::unique_lock<std::mutex> lock(mutex);
-        cv.wait_for(lock, duration, [this]() {
-            return stop.load(std::memory_order_acquire);
+        cv.wait_for(lock, duration, [this, generation]() {
+            return stop.load(std::memory_order_acquire)
+                   || wakeGeneration.load(std::memory_order_acquire) != generation;
         });
     }
 
@@ -179,6 +186,8 @@ struct graph_executor::Impl
     {
         while (!stop.load(std::memory_order_acquire))
         {
+            const uint64_t generation =
+                wakeGeneration.load(std::memory_order_acquire);
             bool progressed = false;
             if (stages && stages->inlinePump)
             {
@@ -193,7 +202,7 @@ struct graph_executor::Impl
             }
 
             if (!progressed)
-                waitFor(std::chrono::milliseconds(1));
+                waitFor(std::chrono::milliseconds(1), generation);
         }
 
         if (stages)
@@ -228,6 +237,8 @@ struct graph_executor::Impl
 
         while (!shouldStop())
         {
+            const uint64_t generation =
+                wakeGeneration.load(std::memory_order_acquire);
             bool progressed = false;
             try
             {
@@ -245,11 +256,11 @@ struct graph_executor::Impl
             if (!progressed)
             {
                 // 源节拍由 Graph 的 RuntimePolicy/Clock 控制；这里只做短等待，
-                // 避免在节点或 Executor 里重复限速。
+                // 避免在节点或 Executor 里重复限速。generation 防止 lost wakeup。
                 if (source)
                     waitForSource(std::chrono::milliseconds(1));
                 else
-                    waitFor(std::chrono::microseconds(500));
+                    waitFor(std::chrono::microseconds(500), generation);
             }
         }
 
@@ -584,8 +595,14 @@ bool graph_executor::isRunning() const
 
 void graph_executor::wake()
 {
+    m_impl->wakeGeneration.fetch_add(1, std::memory_order_release);
     m_impl->cv.notify_all();
     m_impl->workCv.notify_all();
+}
+
+uint64_t graph_executor::wakeGeneration() const
+{
+    return m_impl->wakeGeneration.load(std::memory_order_acquire);
 }
 
 size_t graph_executor::threadCount() const

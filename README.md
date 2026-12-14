@@ -148,6 +148,8 @@ graph.stop();
 - **运行时策略**：JSON `runtime` 选择 `throughput`（转码尽快跑）/`realtime`
   （直播节拍+丢帧）/`playback`（媒体时钟×rate），并配置 batch、队列容量与
   `block/drop-oldest/drop-newest`；
+- **SPSC RingBuffer**：`runtime.queue.backend=spsc` 可在 serial/inline/
+  per-stage 单输入节点上启用 C++17 无锁队列（实验后端，默认 mutex）；
 - **端口**：没有上游的节点是输入端口，没有下游的节点是输出端口，外部只与端口交互；
 - **边语义**：一个节点有多条输出边时帧会广播，除最后一条分支外都会做**深拷贝**，
   避免多个分支共享同一帧被原地修改；多条输入边进入同一节点时按到达顺序入队；
@@ -364,6 +366,7 @@ mediafilter2/
 ├── docs/
 │   ├── application-scenarios.md # ★ 业务场景清单（持续补充）
 │   ├── lockfree-architecture.md # ★ 无锁数据面/RingBuffer 设计
+│   ├── benchmarks/              # ★ benchmark 记录与前后对比
 │   ├── architecture-review.md   # ★ 架构评审与路线图
 │   ├── buffer-design.md         # ★ 内存/缓冲/零拷贝设计
 │   ├── execution-model.md       # ★ Executor/线程所有权/源 worker
@@ -372,6 +375,8 @@ mediafilter2/
 │   └── nvenc-encoding.md        # ★ NVENC 编码实现
 └── tests/                 # 单元测试（无第三方依赖）
 ```
+
+Benchmark 记录：[docs/benchmarks/2026-12-14-lockfree-phase1.md](docs/benchmarks/2026-12-14-lockfree-phase1.md)。
 
 ## 构建与测试
 

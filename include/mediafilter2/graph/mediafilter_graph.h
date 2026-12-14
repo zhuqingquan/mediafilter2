@@ -210,6 +210,7 @@ private:
 
         std::vector<size_t> upstream;
         std::vector<size_t> downstream;
+        size_t inDegree = 0;              ///< 上游边数；SPSC 只用于 <=1
     };
 
     static constexpr int    kSourcePollIntervalMs = 5;  ///< 有源节点时的轮询间隔

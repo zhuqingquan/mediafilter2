@@ -48,6 +48,15 @@
 | `batch` | 8 | 每节点每次 process 的最大帧数 |
 | `queue.capacity` | 0 | >0 时覆盖所有节点输入/输出容量 |
 | `queue.policy` | `block` | `block` / `drop-oldest` / `drop-newest` |
+| `queue.backend` | `mutex` | `mutex` / `spsc`（单生产者/单消费者实验后端） |
+
+`queue.backend=spsc` 当前限制：
+
+- 只允许 `serial` / `inline` / `per-stage`；
+- 只对 in-degree <= 1 的节点启用，多上游自动退回 mutex；
+- 外部 push/pull 必须各自单生产者/单消费者；
+- 不支持 `drop-oldest`（用 LatestSlot 语义，后续实现）；
+- 这是迁移 Phase 1/2 的原型，不是最终 Graph-owned EdgeQueue。
 
 P0 的 `playback.rate` 只改变**调度速度**；PTS 缩放、音频重采样/time-stretch、
 seek 仍属于 P1。
@@ -220,4 +229,7 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `runtime_playback_rate_is_faster_than_realtime`：4x 快于实时；
 - `runtime_eos_after_source_frames`：EOS/停止/重启；
 - `runtime_eos_per_stage_source`：per-stage 下的 EOS；
+- `runtime_spsc_backend_serial_pipeline`：serial + SPSC；
+- `runtime_spsc_backend_per_stage_pipeline`：per-stage + SPSC；
+- `runtime_spsc_multi_input_falls_back_to_mutex`：多上游退回 mutex；
 - `media_clock_rate`：rate 改变媒体时间速度。

@@ -382,7 +382,15 @@ profile 中同一 stage 可能由不同 worker 线程执行：
 - 明确每个队列的生产者/消费者数量；
 - 定义“热路径无锁”验收，而不是全进程零锁。
 
-### Phase 1：原语
+### Phase 1：原语（已完成第一版）
+
+已实现：
+
+- `include/mediafilter2/lockfree/spsc_ring.h`：C++17 有界 SPSC；
+- `tests/test_lockfree.cpp`：FIFO/容量/wrap/move-only/1P1C 100 万帧压力；
+- `benchmarks/bench_lockfree.cpp`：对 mutex+deque 的 1P1C 微基准。
+
+### Phase 2：Graph EdgeQueue（进行中）
 
 新增：
 
@@ -398,13 +406,18 @@ include/mediafilter2/lockfree/edge_queue.h
 - 与 mutex deque 做 microbenchmark；
 - 先不接 Graph。
 
-### Phase 2：Graph EdgeQueue
+### Phase 2：Graph EdgeQueue（进行中）
 
-- Graph 为每条边创建 EdgeQueue；
-- Source/Sink/PassThrough 先接入；
-- 保留节点旧 API 兼容；
-- 增加 `processFrame`/`emit`；
-- `per-stage` 优先，因为它天然 1P1C。
+当前完成的是**节点队列 SPSC 后端**，不是最终 Graph-owned EdgeQueue：
+
+- `runtime.queue.backend=spsc` 可让节点输入/输出队列使用 SPSC；
+- 仅 serial/inline/per-stage 且 in-degree<=1；
+- 多上游自动退回 mutex；
+- 外部 push/pull 必须单生产者/单消费者；
+- drop-oldest 不支持。
+
+后续仍需把队列所有权上移到 Graph 的 Edge/Port，并增加
+`processFrame`/`emit`，彻底移除节点内部队列。
 
 ### Phase 3：节点去队列锁
 
@@ -469,7 +482,22 @@ include/mediafilter2/lockfree/edge_queue.h
 6. **先 EdgeQueue + per-stage**，再 pool/latest/clock，最后 MPMC/音频。
 7. 每个阶段有 benchmark/TSan/压力测试和 feature flag，避免一次性大爆炸重构。
 
-## 12. 参考
+## 12. 已有对比结果
+
+Phase 1/2 的实测数据、限制和复现命令见
+[benchmarks/2026-12-14-lockfree-phase1.md](benchmarks/2026-12-14-lockfree-phase1.md)。
+
+摘要：
+
+- SPSC vs mutex+deque 1P1C：uint64 **330.8 vs 13.4 Mops/s**，shared_ptr
+  **28.6 vs 9.6 Mops/s**；
+- 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**，
+  per-stage **3.49M vs 1.62M frames/s（2.15×）**；
+- 默认 mutex 路径在噪声范围内，无回退；
+- 当前只完成节点队列 SPSC 后端，Graph-owned EdgeQueue/LatestSlot/MPMC
+  仍是后续阶段。
+
+## 13. 参考
 
 - [rigtorp/SPSCQueue](https://github.com/rigtorp/SPSCQueue)
 - [Folly ProducerConsumerQueue](https://github.com/facebook/folly/blob/main/folly/ProducerConsumerQueue.h)

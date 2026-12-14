@@ -105,6 +105,9 @@ public:
     /// 唤醒处于等待状态的 worker/scheduler（外部 push/pull、上游 transfer 后调用）
     void wake();
 
+    /// 单调递增的唤醒代数；用于消除 wait 前的 lost wakeup
+    uint64_t wakeGeneration() const;
+
     /// 当前线程总数（驱动/池/source worker）
     size_t threadCount() const;
 

@@ -206,9 +206,9 @@ node per-stage:         58.1 fps
 Graph-owned 简单链（batch + 末尾分支 move + edgeStats 默认关闭）：
 
 ```text
-node-spsc    5.2M frames/s
-graph-owned  7.4M frames/s
-speedup:      1.42–1.48x
+node-spsc    4.9–5.3M frames/s
+graph-owned  6.9–7.9M frames/s
+speedup:      1.43–1.49x
 ```
 
 ## 4.5 LatestSlot 运行时 benchmark

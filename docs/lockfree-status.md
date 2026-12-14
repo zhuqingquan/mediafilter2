@@ -18,6 +18,7 @@
 | Graph-owned source/EOS | ✅ | video.source 与 screen source 可直接产帧到边队列；源结束+边排空后 EOS |
 | Graph-owned per-stage | ✅ | screen 链 58fps，与 node per-stage 持平 |
 | Graph-owned 边级策略 | ✅ | 下游节点 block/latest/drop-newest 独立生效 |
+| Graph-owned plain 快路径 | ✅ | edgeStats=false 使用 VideoPtr/AudioPtr 队列，无时间戳包装 |
 | fanout 隔离 | ✅ | 默认 clone 分支；`queue.shareFanout` 只读零拷贝 opt-in |
 | Graph-owned audio | ✅ | audio source/gain/passthrough 边队列、A/V 源、EOS |
 | 边级统计 | ✅ | `edgeStats=true` 时记录内部/外部边计数与延迟；默认关闭零开销 |
@@ -29,7 +30,7 @@
 - SPSC vs mutex 1P1C：uint64 **330.8 vs 13.4 Mops/s**；shared_ptr **28.6 vs 9.6 Mops/s**；
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**；per-stage **3.49M vs 1.62M（2.15×）**；
 - 节点直连：push/process/pull **26.4 ns** vs processFrame **5.9 ns（4.51×）**；
-- Graph-owned 简单链：**约 1.4–1.5×**（批次 + 末尾分支 move + 统计默认关闭）；
+- Graph-owned 简单链：**约 1.4–1.5×**（批次 + 末尾分支 move + edgeStats 关闭 + plain 队列）；
 - MPMC 基准矩阵：仅 4P1C 略优（10.5 vs 9.4 Mops/s）；2P/4P2C/4P4C mutex 更快；
 - BufferPool acquire/release：**79.4ns → 42.9ns**（单线程 bench）；
 - LatestSlot：单线程 publish+take **11.1ns vs mutex 11.7ns**；1P1C **82.8 vs 43.9 Mops/s**；

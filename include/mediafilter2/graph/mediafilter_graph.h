@@ -263,6 +263,10 @@ private:
         std::unique_ptr<spsc_ring<VideoItem>> externalOutput;
         std::unique_ptr<latest_slot<VideoItem>> externalInputLatest;
         std::unique_ptr<latest_slot<VideoItem>> externalOutputLatest;
+        std::unique_ptr<spsc_ring<VideoPtr>> externalInputPlain;
+        std::unique_ptr<spsc_ring<VideoPtr>> externalOutputPlain;
+        std::unique_ptr<spsc_ring<AudioPtr>> externalInputAudioPlain;
+        std::unique_ptr<spsc_ring<AudioPtr>> externalOutputAudioPlain;
         std::unique_ptr<spsc_ring<AudioItem>> externalInputAudio;
         std::unique_ptr<spsc_ring<AudioItem>> externalOutputAudio;
         std::unique_ptr<latest_slot<AudioItem>> externalInputAudioLatest;
@@ -301,8 +305,10 @@ private:
         std::shared_ptr<EdgeCounters> stats;
         std::unique_ptr<spsc_ring<VideoItem>> video;
         std::unique_ptr<latest_slot<VideoItem>> latest;
+        std::unique_ptr<spsc_ring<VideoPtr>> videoPlain;
         std::unique_ptr<spsc_ring<AudioItem>> audio;
         std::unique_ptr<latest_slot<AudioItem>> audioLatest;
+        std::unique_ptr<spsc_ring<AudioPtr>> audioPlain;
     };
 
     static constexpr int    kSourcePollIntervalMs = 5;  ///< 有源节点时的轮询间隔

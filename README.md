@@ -151,7 +151,8 @@ graph.stop();
 - **SPSC RingBuffer / EdgeQueue / LatestSlot**：`runtime.queue.backend=spsc`
   可在 serial/inline/per-stage 单输入节点上启用 C++17 无锁队列（实验后端，
   默认 mutex）；`backend=latest` 用 LatestSlot 实现直播 drop-oldest；
-  `backend=mpmc` 用于多上游 fan-in；
+  `backend=mpmc` 用于多上游 fan-in；节点可用 `queue.backend/policy/capacity`
+  覆盖全局策略（如 encoder block、display latest）；
 - **端口**：没有上游的节点是输入端口，没有下游的节点是输出端口，外部只与端口交互；
 - **边语义**：一个节点有多条输出边时帧会广播，除最后一条分支外都会做**深拷贝**，
   避免多个分支共享同一帧被原地修改；多条输入边进入同一节点时按到达顺序入队；

@@ -151,6 +151,61 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
         if (!readCapacity(nodeValue, "outputCapacity", id, outputCapacity, error))
             return false;
 
+        bool hasQueueBackend = false;
+        QueueBackend nodeQueueBackend = QueueBackend::Mutex;
+        bool hasQueuePolicy = false;
+        QueuePolicy nodeQueuePolicy = QueuePolicy::Block;
+        bool hasQueueCapacity = false;
+        size_t nodeQueueCapacity = 0;
+
+        if (const json::JsonValue* queueValue = nodeValue.find("queue"))
+        {
+            if (!queueValue->isObject())
+                return fail("节点 " + id + " 的 queue 必须是对象");
+
+            if (const json::JsonValue* backendValue = queueValue->find("backend"))
+            {
+                if (!backendValue->isString())
+                    return fail("节点 " + id + " 的 queue.backend 必须是字符串");
+                const std::string backend = backendValue->asString();
+                if (backend == "mutex")
+                    nodeQueueBackend = QueueBackend::Mutex;
+                else if (backend == "spsc")
+                    nodeQueueBackend = QueueBackend::Spsc;
+                else if (backend == "latest")
+                    nodeQueueBackend = QueueBackend::Latest;
+                else if (backend == "mpmc")
+                    nodeQueueBackend = QueueBackend::Mpmc;
+                else
+                    return fail("节点 " + id + " 的 queue.backend 必须是 mutex/spsc/latest/mpmc");
+                hasQueueBackend = true;
+            }
+
+            if (const json::JsonValue* policyValue = queueValue->find("policy"))
+            {
+                if (!policyValue->isString())
+                    return fail("节点 " + id + " 的 queue.policy 必须是字符串");
+                const std::string policy = policyValue->asString();
+                if (policy == "block")
+                    nodeQueuePolicy = QueuePolicy::Block;
+                else if (policy == "drop-oldest")
+                    nodeQueuePolicy = QueuePolicy::DropOldest;
+                else if (policy == "drop-newest")
+                    nodeQueuePolicy = QueuePolicy::DropNewest;
+                else
+                    return fail("节点 " + id + " 的 queue.policy 必须是 block/drop-oldest/drop-newest");
+                hasQueuePolicy = true;
+            }
+
+            if (const json::JsonValue* capacityValue = queueValue->find("capacity"))
+            {
+                if (!capacityValue->isInt() || capacityValue->asInt() <= 0)
+                    return fail("节点 " + id + " 的 queue.capacity 必须是正整数");
+                nodeQueueCapacity = static_cast<size_t>(capacityValue->asInt());
+                hasQueueCapacity = true;
+            }
+        }
+
         FilterCreateRequest request;
         request.id = id;
         request.params = paramsValue;
@@ -170,6 +225,12 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
         node.audio = std::move(instance.audio);
         node.inputCapacity = inputCapacity;
         node.outputCapacity = outputCapacity;
+        node.hasQueueBackend = hasQueueBackend;
+        node.queueBackend = nodeQueueBackend;
+        node.hasQueuePolicy = hasQueuePolicy;
+        node.queuePolicy = nodeQueuePolicy;
+        node.hasQueueCapacity = hasQueueCapacity;
+        node.queueCapacity = nodeQueueCapacity;
         node.source = node.video ? node.video->isSource() : node.audio->isSource();
         node.dedicatedWorker =
             node.source && (node.video ? node.video->needsDedicatedWorker()
@@ -549,42 +610,60 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
     for (Node& node : nodes)
     {
         node.batchSize = runtime.defaultBatch > 0 ? runtime.defaultBatch : 8;
+
+        size_t inputCapacity = node.inputCapacity;
+        size_t outputCapacity = node.outputCapacity;
         if (runtime.queueCapacity > 0)
         {
-            node.inputCapacity = runtime.queueCapacity;
-            node.outputCapacity = runtime.queueCapacity;
+            inputCapacity = runtime.queueCapacity;
+            outputCapacity = runtime.queueCapacity;
         }
+        if (node.hasQueueCapacity)
+        {
+            inputCapacity = node.queueCapacity;
+            outputCapacity = node.queueCapacity;
+        }
+        node.inputCapacity = inputCapacity;
+        node.outputCapacity = outputCapacity;
+
+        QueuePolicy policy = node.hasQueuePolicy ? node.queuePolicy : runtime.queuePolicy;
+        QueueBackend backend = node.hasQueueBackend ? node.queueBackend : runtime.queueBackend;
+
+        if (backend == QueueBackend::Latest)
+        {
+            if (node.hasQueuePolicy && policy != QueuePolicy::DropOldest)
+                return fail("节点 " + node.id + " 的 queue.backend=latest 需要 drop-oldest");
+            policy = QueuePolicy::DropOldest;
+        }
+        if (backend == QueueBackend::Spsc && policy == QueuePolicy::DropOldest)
+            return fail("节点 " + node.id + " 的 queue.backend=spsc 不支持 drop-oldest");
+        if (backend == QueueBackend::Mpmc && policy == QueuePolicy::DropOldest)
+            return fail("节点 " + node.id + " 的 queue.backend=mpmc 不支持 drop-oldest");
+
+        if ((backend == QueueBackend::Spsc || backend == QueueBackend::Latest)
+            && executorConfig.profile == graph_executor::Profile::Pool)
+        {
+            return fail("节点 " + node.id + " 的 queue.backend=spsc/latest 不支持 pool profile");
+        }
+        if ((backend == QueueBackend::Spsc || backend == QueueBackend::Latest)
+            && node.inDegree > 1)
+        {
+            backend = QueueBackend::Mutex;  // 多上游无法保证单生产者
+        }
+
         if (node.video)
         {
             node.video->setInputCapacity(node.inputCapacity);
             node.video->setOutputCapacity(node.outputCapacity);
-            node.video->setQueuePolicy(runtime.queuePolicy);
-            if (runtime.queueBackend == QueueBackend::Mpmc)
-            {
-                (void)node.video->setQueueBackend(QueueBackend::Mpmc);
-            }
-            else if ((runtime.queueBackend == QueueBackend::Spsc
-                      || runtime.queueBackend == QueueBackend::Latest)
-                     && node.inDegree <= 1)
-            {
-                (void)node.video->setQueueBackend(runtime.queueBackend);
-            }
+            node.video->setQueuePolicy(policy);
+            (void)node.video->setQueueBackend(backend);
         }
         else if (node.audio)
         {
             node.audio->setInputCapacity(node.inputCapacity);
             node.audio->setOutputCapacity(node.outputCapacity);
-            node.audio->setQueuePolicy(runtime.queuePolicy);
-            if (runtime.queueBackend == QueueBackend::Mpmc)
-            {
-                (void)node.audio->setQueueBackend(QueueBackend::Mpmc);
-            }
-            else if ((runtime.queueBackend == QueueBackend::Spsc
-                      || runtime.queueBackend == QueueBackend::Latest)
-                     && node.inDegree <= 1)
-            {
-                (void)node.audio->setQueueBackend(runtime.queueBackend);
-            }
+            node.audio->setQueuePolicy(policy);
+            (void)node.audio->setQueueBackend(backend);
         }
     }
 

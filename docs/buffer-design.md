@@ -430,7 +430,7 @@ BufferPtr b = frames.take(); // FIFO
 | `test_cuda_surface.cpp` | H2D/D2H 往返、设备内存多阶段零拷贝（CUDA 可用时） |
 | `test_screen_nvenc.cpp` | 采集 slot/设备帧、XComposite 零拷贝编码计数、X11 预览节点 |
 
-当前总计 **136 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **126 个**（以构建输出为准）。
+当前总计 **137 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **127 个**（以构建输出为准）。
 
 Sanitizer 范围：
 

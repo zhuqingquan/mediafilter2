@@ -360,6 +360,46 @@ TEST_CASE(runtime_latest_backend_config)
     CHECK(graph.runtime().queuePolicy == QueuePolicy::DropOldest);
 }
 
+TEST_CASE(runtime_per_node_queue_overrides)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "realtime",
+                     "queue": { "capacity": 8, "policy": "block", "backend": "mutex" } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough",
+              "queue": { "backend": "spsc", "capacity": 32 } },
+            { "id": "b", "type": "video.passthrough",
+              "queue": { "backend": "latest", "capacity": 2 } },
+            { "id": "c", "type": "video.passthrough",
+              "queue": { "backend": "mutex", "capacity": 6 } }
+        ],
+        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.videoFilter("a")->queueBackend() == QueueBackend::Spsc);
+    CHECK_EQ(graph.videoFilter("a")->inputCapacity(), size_t(32));
+    CHECK(graph.videoFilter("b")->queueBackend() == QueueBackend::Latest);
+    CHECK(graph.videoFilter("b")->queuePolicy() == QueuePolicy::DropOldest);
+    CHECK_EQ(graph.videoFilter("b")->inputCapacity(), size_t(2));
+    CHECK(graph.videoFilter("c")->queueBackend() == QueueBackend::Mutex);
+    CHECK_EQ(graph.videoFilter("c")->inputCapacity(), size_t(6));
+
+    mediafilter_graph nodeBad;
+    error.clear();
+    const char* nodeBadConfig = R"({
+        "runtime": { "queue": { "backend": "mutex", "policy": "block" } },
+        "nodes": [ { "id": "a", "type": "video.passthrough",
+                     "queue": { "backend": "latest", "policy": "block" } } ],
+        "edges": []
+    })";
+    CHECK(!nodeBad.loadFromJson(nodeBadConfig, &error));
+    CHECK(!error.empty());
+}
+
 TEST_CASE(runtime_mpmc_multi_input)
 {
     const char* config = R"({

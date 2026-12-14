@@ -208,6 +208,13 @@ private:
         size_t inputCapacity  = 8;
         size_t outputCapacity = 8;
 
+        bool hasQueueBackend = false;
+        QueueBackend queueBackend = QueueBackend::Mutex;
+        bool hasQueuePolicy = false;
+        QueuePolicy queuePolicy = QueuePolicy::Block;
+        bool hasQueueCapacity = false;
+        size_t queueCapacity = 0;
+
         std::vector<size_t> upstream;
         std::vector<size_t> downstream;
         size_t inDegree = 0;              ///< 上游边数；SPSC 只用于 <=1

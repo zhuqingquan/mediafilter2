@@ -50,6 +50,20 @@
 | `queue.policy` | `block` | `block` / `drop-oldest` / `drop-newest` |
 | `queue.backend` | `mutex` | `mutex` / `spsc` / `latest` / `mpmc`（实验后端） |
 
+节点可覆盖全局队列设置：
+
+```json
+{
+  "id": "display",
+  "type": "video.display",
+  "queue": { "backend": "latest", "capacity": 2 }
+}
+```
+
+优先级：`节点 queue.*` > `runtime.queue.*` > 节点顶层
+`inputCapacity/outputCapacity`。`queue.capacity` 同时覆盖输入/输出容量；
+没有 `queue.capacity` 时保留节点独立的 `inputCapacity/outputCapacity`。
+
 `queue.backend=latest`：
 
 - 使用 `LatestSlot`（三缓冲）实现 drop-oldest，只保留最新帧；
@@ -250,4 +264,5 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `mediafilter_latest_backend_drop_oldest`：LatestSlot 运行时覆盖语义；
 - `runtime_latest_backend_config`：latest backend 配置与策略；
 - `runtime_mpmc_multi_input`：MPMC 多上游 fan-in；
+- `runtime_per_node_queue_overrides`：节点级 backend/policy/capacity 覆盖；
 - `media_clock_rate`：rate 改变媒体时间速度。

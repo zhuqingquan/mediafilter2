@@ -1157,7 +1157,7 @@ bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
         {
             if (!edge.video || edge.video->size() >= edge.capacity)
             {
-                if (m_runtime.edgeStats && edge.stats)
+                if (edge.stats)
                     const_cast<RuntimeEdge&>(edge).stats->backpressure.fetch_add(
                         1, std::memory_order_relaxed);
                 return false;
@@ -1167,7 +1167,7 @@ bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
         {
             if (!edge.audio || edge.audio->size() >= edge.capacity)
             {
-                if (m_runtime.edgeStats && edge.stats)
+                if (edge.stats)
                     const_cast<RuntimeEdge&>(edge).stats->backpressure.fetch_add(
                         1, std::memory_order_relaxed);
                 return false;
@@ -1210,8 +1210,13 @@ bool mediafilter_graph::edgePopInput(Node& node, VideoPtr& out)
                                          : (edge.video && edge.video->try_pop(item));
             if (got)
             {
-                if (m_runtime.edgeStats && edge.stats)
-                    recordEdgePop(*edge.stats, item.enqueueUs);
+                if (edge.stats)
+                {
+                    if (m_runtime.edgeStats)
+                        recordEdgePop(*edge.stats, item.enqueueUs);
+                    else
+                        edge.stats->popped.fetch_add(1, std::memory_order_relaxed);
+                }
                 out = std::move(item.frame);
                 node.inputCursor = (node.inputCursor + n + 1) % count;
                 return true;
@@ -1271,7 +1276,7 @@ void mediafilter_graph::edgePushOutput(Node& node, std::vector<VideoPtr>& frames
                     pushed = edge.video->try_push(std::move(item));
                     dropped = !pushed;
                 }
-                if (m_runtime.edgeStats && edge.stats)
+                if (edge.stats)
                 {
                     if (pushed)
                         edge.stats->pushed.fetch_add(1, std::memory_order_relaxed);
@@ -1304,8 +1309,13 @@ bool mediafilter_graph::edgePopInputAudio(Node& node, AudioPtr& out)
                                               : (edge.audio && edge.audio->try_pop(item));
             if (got)
             {
-                if (m_runtime.edgeStats && edge.stats)
-                    recordEdgePop(*edge.stats, item.enqueueUs);
+                if (edge.stats)
+                {
+                    if (m_runtime.edgeStats)
+                        recordEdgePop(*edge.stats, item.enqueueUs);
+                    else
+                        edge.stats->popped.fetch_add(1, std::memory_order_relaxed);
+                }
                 out = std::move(item.frame);
                 node.inputCursor = (node.inputCursor + n + 1) % count;
                 return true;
@@ -1363,7 +1373,7 @@ void mediafilter_graph::edgePushOutputAudio(Node& node, std::vector<AudioPtr>& f
                     pushed = edge.audio->try_push(std::move(item));
                     dropped = !pushed;
                 }
-                if (m_runtime.edgeStats && edge.stats)
+                if (edge.stats)
                 {
                     if (pushed)
                         edge.stats->pushed.fetch_add(1, std::memory_order_relaxed);

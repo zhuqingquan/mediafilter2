@@ -76,6 +76,10 @@ struct RuntimePolicy
     /// 避免原地修改的 filter 互相污染；只读分支可显式开启零拷贝。
     bool shareFanout = false;
 
+    /// 是否采集边级排队延迟（每帧额外 steady_clock + 直方图原子操作）；
+    /// 默认关闭，只保留 pushed/popped/dropped/backpressure 计数。
+    bool edgeStats = false;
+
     bool valid(std::string* error = nullptr) const;
 };
 

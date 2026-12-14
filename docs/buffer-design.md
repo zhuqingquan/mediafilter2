@@ -143,9 +143,11 @@ auto poolFrame = pool->acquireVideo(format);             // 池化 Host
 
 - 按 `Desc`（类型、像素/PCM 格式、宽高、stride）分桶；
 - `maxFreePerClass` 控制每类空闲上限，默认 8；
-- `acquire` 优先复用，否则 `new MediaBuffer`；
-- `release`（引用归零）时 `recycle`：`resetForReuse()` 后放回空闲链表；
-- 空闲链表满时直接 `delete`；
+- `acquire` 优先从该 desc 的 MPMC 指针空闲环复用，否则 `new MediaBuffer`；
+- `release`（引用归零）时 `recycle`：`resetForReuse()` 后 `try_push` 回环；
+- 空闲环满（`maxFreePerClass`）时直接 `delete`；
+- 空闲环是 `mpmc_ring<MediaBuffer*>`，sequence cell 避免 ABA，release 不拿池锁；
+- class 查找用 thread-local cache，仅格式变化/首次时拿控制面锁；
 - `trim(n)` 释放多余空闲 buffer；池析构时释放全部空闲 buffer。
 
 ### 4.2 池销毁与在途 buffer
@@ -386,7 +388,7 @@ BufferPtr b = frames.take(); // FIFO
 | `MediaBuffer` 引用计数 | 是 | `atomic` |
 | `MediaBuffer` 字段读写 | 否 | 发布前设置，发布后只读 |
 | `BufferPtr` 拷贝/析构 | 是 | 依赖 `MediaBuffer` 原子计数 |
-| `MediaBufferPool` | 是 | 内部 mutex |
+| `MediaBufferPool` | 是 | class map 控制面 mutex；空闲环/统计无锁 |
 | `LatestFrameBuffer` | 是 | mutex + condition_variable |
 | `TextureRef` | 是 | mutex；`lock/unlock` 非递归 |
 | `Surface` 后端 | 否 | 由具体后端约定，通常要求同一 context/线程 |
@@ -430,7 +432,7 @@ BufferPtr b = frames.take(); // FIFO
 | `test_cuda_surface.cpp` | H2D/D2H 往返、设备内存多阶段零拷贝（CUDA 可用时） |
 | `test_screen_nvenc.cpp` | 采集 slot/设备帧、XComposite 零拷贝编码计数、X11 预览节点 |
 
-当前总计 **145 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **135 个**（以构建输出为准）。
+当前总计 **148 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **138 个**（以构建输出为准）。
 
 Sanitizer 范围：
 

@@ -47,6 +47,7 @@
 #ifndef MEDIAFILTER2_GRAPH_MEDIAFILTER_GRAPH_H_
 #define MEDIAFILTER2_GRAPH_MEDIAFILTER_GRAPH_H_
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -85,6 +86,24 @@ public:
     {
         std::string from;
         std::string to;
+    };
+
+    /// 边级统计快照
+    struct EdgeStatistics
+    {
+        std::string from;
+        std::string to;
+        MediaKind kind = MediaKind::Unknown;
+        QueuePolicy policy = QueuePolicy::Block;
+        size_t capacity = 0;
+        uint64_t pushed = 0;
+        uint64_t popped = 0;
+        uint64_t dropped = 0;
+        uint64_t backpressure = 0;
+        uint64_t latencySumUs = 0;
+        uint64_t latencyMaxUs = 0;
+        double latencyP50Us = 0.0;
+        double latencyP99Us = 0.0;
     };
 
     /// 节点运行统计快照
@@ -185,6 +204,7 @@ public:
     // ======================= 状态 =======================
 
     std::vector<NodeStatistics> statistics() const;
+    std::vector<EdgeStatistics> edgeStatistics() const;
     void resetStatistics();
 
     /// 所有节点都没有积压且没有在处理
@@ -194,6 +214,18 @@ public:
     size_t backlog() const;
 
 private:
+    struct VideoItem
+    {
+        VideoPtr frame;
+        int64_t enqueueUs = 0;
+    };
+
+    struct AudioItem
+    {
+        AudioPtr frame;
+        int64_t enqueueUs = 0;
+    };
+
     struct Node
     {
         std::string id;
@@ -225,11 +257,35 @@ private:
         std::vector<size_t> inEdges;
         std::vector<size_t> outEdges;
         size_t inputCursor = 0;
-        std::unique_ptr<spsc_ring<VideoPtr>> externalInput;
-        std::unique_ptr<spsc_ring<VideoPtr>> externalOutput;
-        std::unique_ptr<latest_slot<VideoPtr>> externalInputLatest;
-        std::unique_ptr<latest_slot<VideoPtr>> externalOutputLatest;
+        std::unique_ptr<spsc_ring<VideoItem>> externalInput;
+        std::unique_ptr<spsc_ring<VideoItem>> externalOutput;
+        std::unique_ptr<latest_slot<VideoItem>> externalInputLatest;
+        std::unique_ptr<latest_slot<VideoItem>> externalOutputLatest;
+        std::unique_ptr<spsc_ring<AudioItem>> externalInputAudio;
+        std::unique_ptr<spsc_ring<AudioItem>> externalOutputAudio;
+        std::unique_ptr<latest_slot<AudioItem>> externalInputAudioLatest;
+        std::unique_ptr<latest_slot<AudioItem>> externalOutputAudioLatest;
         std::vector<VideoPtr> edgeScratch;  ///< Graph-owned 路径复用输出缓冲
+        std::vector<AudioPtr> edgeScratchAudio;
+    };
+
+    struct EdgeCounters
+    {
+        static constexpr size_t kLatencyBuckets = 64;
+
+        EdgeCounters()
+        {
+            for (auto& bucket : latencyBuckets)
+                bucket.store(0, std::memory_order_relaxed);
+        }
+
+        std::atomic<uint64_t> pushed{0};
+        std::atomic<uint64_t> popped{0};
+        std::atomic<uint64_t> dropped{0};
+        std::atomic<uint64_t> backpressure{0};
+        std::atomic<uint64_t> latencySumUs{0};
+        std::atomic<uint64_t> latencyMaxUs{0};
+        std::array<std::atomic<uint64_t>, kLatencyBuckets> latencyBuckets;
     };
 
     struct RuntimeEdge
@@ -238,13 +294,19 @@ private:
         size_t to = 0;
         size_t capacity = 1;
         QueuePolicy policy = QueuePolicy::Block;
-        std::unique_ptr<spsc_ring<VideoPtr>> video;
-        std::unique_ptr<latest_slot<VideoPtr>> latest;
+        std::shared_ptr<EdgeCounters> stats;
+        std::unique_ptr<spsc_ring<VideoItem>> video;
+        std::unique_ptr<latest_slot<VideoItem>> latest;
+        std::unique_ptr<spsc_ring<AudioItem>> audio;
+        std::unique_ptr<latest_slot<AudioItem>> audioLatest;
     };
 
     static constexpr int    kSourcePollIntervalMs = 5;  ///< 有源节点时的轮询间隔
 
     bool build(const json::JsonValue& root, std::string* error);
+
+    static int64_t edgeNowUs();
+    static void recordEdgePop(EdgeCounters& counters, int64_t enqueueUs);
 
     void driverLoop(MediaKind kind);
     void edgeDriverLoop(MediaKind kind);
@@ -253,6 +315,8 @@ private:
     int produceEdgeSource(size_t index);
     bool edgePopInput(Node& node, VideoPtr& out);
     void edgePushOutput(Node& node, const std::vector<VideoPtr>& frames);
+    bool edgePopInputAudio(Node& node, AudioPtr& out);
+    void edgePushOutputAudio(Node& node, const std::vector<AudioPtr>& frames);
     size_t processNode(size_t index);
     bool transferNode(size_t index);
 

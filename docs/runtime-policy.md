@@ -51,12 +51,13 @@
 | `queue.backend` | `mutex` | `mutex` / `spsc` / `latest` / `mpmc`（实验后端） |
 | `queue.owner` | `node` | `node` / `graph`（Graph-owned EdgeQueue） |
 | `queue.shareFanout` | false | Graph-owned fanout 零拷贝共享；默认 clone 分支 |
+| `queue.edgeStats` | false | 边级延迟直方图；关闭时只保留基础计数（Graph-owned） |
 
 `queue.owner=graph`：
 
 - 每条边一个 SPSC EdgeQueue；
 - Graph 直接调用节点的 `processFrame/produceFrame`，不经过节点内部队列；
-- 第一版支持：`serial/inline/per-stage`、video、source、外部 push/pull、fanout、multi-input、EOS；
+- 第一版支持：`serial/inline/per-stage`、video/audio、source、外部 push/pull、fanout、multi-input、EOS；
 - 边策略取下游节点的 `queue.policy/backend`：block/latest/drop-newest；
 - fanout 默认 clone，`shareFanout=true` 时共享帧（只读分支使用）；
 - source pacing 以 produce 开始时间为基准，screen 阻塞采集不会叠加到下一帧间隔；
@@ -284,5 +285,7 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `runtime_graph_owned_per_stage_source`：Graph-owned per-stage source；
 - `runtime_graph_owned_latest_branch`：fanout 分支独立 latest；
 - `runtime_graph_owned_fanout_clones_branches`：fanout 默认 clone 隔离；
+- `runtime_graph_owned_audio_source` / `runtime_graph_owned_av_sources`：音频/A-V；
+- `runtime_graph_owned_edge_statistics`：边级 pushed/popped/dropped/latency；
 - `runtime_graph_owned_rejects_source`：第一版 source 拒绝；
 - `media_clock_rate`：rate 改变媒体时间速度。

@@ -19,6 +19,9 @@
 | Graph-owned per-stage | ✅ | screen 链 58fps，与 node per-stage 持平 |
 | Graph-owned 边级策略 | ✅ | 下游节点 block/latest/drop-newest 独立生效 |
 | fanout 隔离 | ✅ | 默认 clone 分支；`queue.shareFanout` 只读零拷贝 opt-in |
+| Graph-owned audio | ✅ | audio source/gain/passthrough 边队列、A/V 源、EOS |
+| 边级统计 | ✅ | pushed/popped/dropped/backpressure；`edgeStats` 开启延迟直方图 |
+| BufferPool 空闲环 | ✅ | 每类 MPMC 指针环，release 无池锁，统计原子化 |
 | per-stage 修复 | ✅ | 输出满时仍 transfer；wake generation 消除 lost wakeup |
 
 ## 2. Benchmark 摘要
@@ -26,7 +29,8 @@
 - SPSC vs mutex 1P1C：uint64 **330.8 vs 13.4 Mops/s**；shared_ptr **28.6 vs 9.6 Mops/s**；
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**；per-stage **3.49M vs 1.62M（2.15×）**；
 - 节点直连：push/process/pull **26.4 ns** vs processFrame **5.9 ns（4.51×）**；
-- Graph-owned 简单链：**0.94×**（没有性能优势，结构收益为主）；
+- Graph-owned 简单链：**0.83×**（batch 后；结构收益为主）；
+- BufferPool acquire/release：**79.4ns → 42.9ns**（单线程 bench）；
 - Graph-owned 1→2 fanout：node-spsc 约 **2.5k–2.8k source-frames/s**（fanout 深拷贝 **0.077ms/帧** 是主要成本，不是队列锁），Graph-owned + `shareFanout` **2.5M–3.7M**；
 - MPMC 4P4C：mutex **10.0 Mops/s** vs mpmc **6.6 Mops/s**（高竞争下 MPMC 不占优）；
 - Graph-owned screen source：修复 source pacing（用 produce 开始时间而非结束时间）后，
@@ -36,27 +40,21 @@
 
 | 项 | 目标 |
 | --- | --- |
-| Graph-owned audio | 音频 EdgeQueue/A-V 边界 |
-| 边级统计 | dropped/backpressure/latency |
-
+| Graph-owned 简单链 | 当前约 0.83×，减少每帧边检查/TimedItem 开销 |
+| LatestSlot benchmark | 直播 drop 率/延迟量化 |
 
 ## 4. 待优化
 
 | 项 | 问题 | 优先级 |
 | --- | --- | --- |
-
-| Graph-owned audio | 音频边队列、A/V 边界 | P0 |
-| BufferPool | 全局 mutex、ABA、每帧 acquire/release | P1 |
 | LatestSlot benchmark | 直播 drop 率/延迟未量化 | P1 |
-| node-spsc fanout 异常 | 共享输出队列 + fanout 吞吐异常低 | P1 |
 | MPMC 默认策略 | 高竞争下慢于 mutex，不能全局默认 | P1 |
-| 边级 EOS/drain | Graph-owned 停止/转码收尾 | P0 |
 | processFrame 批量 | 每帧函数调用/统计开销 | P2 |
 | 无锁外部库 | CUDA/NVENC/X11/FFmpeg 内部锁不可消除 | 不做 |
 
 ## 5. 当前限制
 
-- Graph-owned 第一版：`serial/inline`、video、source、external push/pull、fanout、multi-input、EOS；
+- Graph-owned 第一版：`serial/inline/per-stage`、video/audio、source、external push/pull、fanout、multi-input、EOS；
 - 默认 `queue.owner=node`，Graph-owned 为 opt-in；
 - MPMC/Latest/SPSC 都是显式后端；
 - 外部 producer/consumer 需单线程（SPSC/Latest）；

@@ -573,6 +573,118 @@ TEST_CASE(runtime_graph_owned_fanout_clones_branches)
     graph.stop();
 }
 
+TEST_CASE(runtime_graph_owned_av_sources)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput", "queue": { "owner": "graph" } },
+        "nodes": [
+            { "id": "vsrc", "type": "video.source",
+              "params": { "width": 16, "height": 16, "fps": 1000, "frames": 10 } },
+            { "id": "vout", "type": "video.flip" },
+            { "id": "asrc", "type": "audio.source",
+              "params": { "samplerate": 48000, "channels": 2,
+                          "samplesPerFrame": 480, "frames": 10 } },
+            { "id": "aout", "type": "audio.gain", "params": { "gain": 1.0 } }
+        ],
+        "edges": [
+            { "from": "vsrc", "to": "vout" },
+            { "from": "asrc", "to": "aout" }
+        ]
+    })";
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    std::vector<VideoData::SPtr> video;
+    std::vector<AudioData::SPtr> audio;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while ((video.size() < 10 || audio.size() < 10)
+           && std::chrono::steady_clock::now() < deadline)
+    {
+        graph.pullVideo("vout", video, 16);
+        graph.pullAudio("aout", audio, 16);
+        if (video.size() < 10 || audio.size() < 10)
+            std::this_thread::yield();
+    }
+    CHECK_EQ(video.size(), size_t(10));
+    CHECK_EQ(audio.size(), size_t(10));
+    CHECK(graph.waitForEos(2000));
+    graph.stop();
+}
+
+TEST_CASE(runtime_graph_owned_edge_statistics)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "owner": "graph", "edgeStats": true } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" },
+            { "id": "c", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
+    })";
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    for (int i = 0; i < 100; ++i)
+    {
+        auto frame = makeVideoFrame();
+        while (graph.pushVideo("a", frame) == MF_ERR_BUSY)
+            std::this_thread::yield();
+        VideoData::SPtr output;
+        while (!graph.pullVideo("c", output))
+            std::this_thread::yield();
+    }
+    graph.stop();
+
+    const auto edges = graph.edgeStatistics();
+    CHECK_EQ(edges.size(), size_t(2));
+    for (const auto& edge : edges)
+    {
+        CHECK_EQ(edge.pushed, uint64_t(100));
+        CHECK_EQ(edge.popped, uint64_t(100));
+        CHECK_EQ(edge.dropped, uint64_t(0));
+        CHECK(edge.latencyMaxUs > 0);
+    }
+}
+
+TEST_CASE(runtime_graph_owned_audio_source)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput", "queue": { "owner": "graph" } },
+        "nodes": [
+            { "id": "asrc", "type": "audio.source",
+              "params": { "samplerate": 48000, "channels": 2,
+                          "samplesPerFrame": 480, "frames": 10 } },
+            { "id": "aout", "type": "audio.gain", "params": { "gain": 1.0 } }
+        ],
+        "edges": [ { "from": "asrc", "to": "aout" } ]
+    })";
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    std::vector<AudioData::SPtr> frames;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (frames.size() < 10 && std::chrono::steady_clock::now() < deadline)
+    {
+        graph.pullAudio("aout", frames, 16);
+        if (frames.size() < 10)
+            std::this_thread::yield();
+    }
+    CHECK_EQ(frames.size(), size_t(10));
+    CHECK(graph.waitForEos(2000));
+    graph.stop();
+}
+
 TEST_CASE(runtime_graph_owned_latest_branch)
 {
     const char* config = R"({

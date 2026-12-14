@@ -183,6 +183,25 @@ node per-stage:         58.1 fps
 `markSourceProduced`，screen 阻塞采集 ~15ms 又被加 16.6ms 帧间隔，导致约
 37fps；改为 produce 开始时间后恢复 58fps。
 
+## 4.4 BufferPool 空闲环
+
+```bash
+./build-rel/mediafilter2_buffer_bench
+```
+
+```text
+[alloc] pool acquire/release 1080p: 79.4 ns/frame (基线)
+[alloc] pool acquire/release 1080p: 42.9 ns/frame (每类 MPMC 指针空闲环)
+```
+
+Graph-owned 简单链（batch 后、edgeStats 关闭）：
+
+```text
+node-spsc    5.77M frames/s
+graph-owned  4.79M frames/s
+speedup:      0.83x
+```
+
 ## 5. 迁移后默认 mutex 基线
 
 ```bash

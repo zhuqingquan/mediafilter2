@@ -156,6 +156,9 @@ if(MEDIAFILTER2_BUILD_BENCHMARKS)
 
     add_executable(mediafilter2_direct_bench benchmarks/bench_direct.cpp)
     target_link_libraries(mediafilter2_direct_bench PRIVATE mediafilter2 Threads::Threads)
+
+    add_executable(mediafilter2_graph_owned_bench benchmarks/bench_graph_owned.cpp)
+    target_link_libraries(mediafilter2_graph_owned_bench PRIVATE mediafilter2 Threads::Threads)
     target_link_libraries(mediafilter2_lockfree_bench PRIVATE mediafilter2 Threads::Threads)
 
     add_executable(mediafilter2_buffer_bench benchmarks/bench_buffer.cpp)
@@ -172,6 +175,7 @@ if(MEDIAFILTER2_BUILD_BENCHMARKS)
         target_compile_options(mediafilter2_lockfree_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_graph_queue_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_direct_bench PRIVATE -Wall -Wextra)
+        target_compile_options(mediafilter2_graph_owned_bench PRIVATE -Wall -Wextra)
         if(TARGET mediafilter2_screen_nvenc_bench)
             target_compile_options(mediafilter2_screen_nvenc_bench PRIVATE -Wall -Wextra)
         endif()

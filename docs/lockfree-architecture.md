@@ -410,8 +410,8 @@ include/mediafilter2/lockfree/edge_queue.h
 
 ### Phase 2：Graph EdgeQueue（进行中）
 
-`processFrame/emit` 直连 API 已完成（节点可以完全绕过内部队列），
-Graph-owned EdgeQueue 尚未接管调度。
+`processFrame/emit` 直连 API 已完成；Graph-owned EdgeQueue 第一版已接管
+`serial/inline + video + 外部 push/pull` 的调度。
 
 当前完成的是**节点队列 SPSC/Latest 后端**，不是最终 Graph-owned EdgeQueue：
 
@@ -425,8 +425,8 @@ Graph-owned EdgeQueue 尚未接管调度。
 - 外部 push/pull 必须单生产者/单消费者（SPSC/Latest）；
 - SPSC 不支持 drop-oldest，直播用 latest。
 
-后续仍需把队列所有权上移到 Graph 的 Edge/Port，并用
-`processFrame`/`emit` 替换节点内部队列。
+后续仍需把 Graph-owned 路径扩展到 source/per-stage/audio，并用
+`processFrame`/`emit` 完全替换节点内部队列。
 
 ### Phase 3：节点去队列锁
 

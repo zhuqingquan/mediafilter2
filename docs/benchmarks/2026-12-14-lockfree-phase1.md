@@ -128,6 +128,35 @@ speedup: 4.51x
 这说明节点内部队列本身有约 20ns/帧的开销；Graph-owned 路径应尽量
 使用 processFrame/emit，而不是把帧再放回节点队列。
 
+## 4.2 Graph-owned EdgeQueue 第一版
+
+```bash
+./build-rel/mediafilter2_graph_owned_bench 10000
+```
+
+简单 3 节点链：
+
+```text
+node-spsc    5,176,010 frames/s  (0.193 us/frame)
+graph-owned  4,843,621 frames/s  (0.206 us/frame)
+speedup: 0.94x
+```
+
+Graph-owned 第一版在简单单链上没有性能优势，原因是每节点多了 per-edge
+space/pop/push 检查；它的目标是边级隔离和 fanout。
+
+1→2 fanout（同一 harness）：
+
+```text
+node-spsc      2,784 source-frames/s
+graph-owned    3,673,068 source-frames/s
+```
+
+node-spsc fanout 在本 benchmark 中出现异常低吞吐（约 0.36ms/帧），
+说明现有节点共享输出队列 + fanout 路径存在调度/背压问题，需要单独排查；
+Graph-owned 每边独立队列的表现明显更符合预期。该数字不能直接当作
+通用加速比，但验证了边级队列的价值。
+
 ## 5. 迁移后默认 mutex 基线
 
 ```bash

@@ -301,6 +301,7 @@ screen --fanout--> enc -> file/stream
 | MPMC fan-in | 设计 | 部分 | 部分 | 部分 | 部分 |
 | 节点级 queue 覆盖 | 部分 | 有 | 有 | 有 | 有 |
 | processFrame 直连 | 有 | 有 | 有 | 有 | 有 |
+| Graph-owned EdgeQueue（第一版） | 部分 | 部分 | 部分 | 部分 | 部分 |
 | 每角色 CPU/RT | 有 | 有 | 有 | 有 | 有 |
 | GPU 预览 | N/A | 缺 | N/A | 缺 | 部分（D2H） |
 

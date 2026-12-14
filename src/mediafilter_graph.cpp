@@ -579,6 +579,19 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
                 else
                     return fail("runtime.queue.backend 必须是 mutex/spsc/latest/mpmc");
             }
+
+            if (const json::JsonValue* ownerValue = queueValue->find("owner"))
+            {
+                if (!ownerValue->isString())
+                    return fail("runtime.queue.owner 必须是字符串");
+                const std::string owner = ownerValue->asString();
+                if (owner == "node")
+                    runtime.queueOwner = QueueOwner::Node;
+                else if (owner == "graph")
+                    runtime.queueOwner = QueueOwner::Graph;
+                else
+                    return fail("runtime.queue.owner 必须是 node/graph");
+            }
         }
     }
 
@@ -599,6 +612,30 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
     {
         return fail("runtime.queue.backend=spsc 不支持 drop-oldest；请用 mutex 或 latest 语义");
     }
+    if (runtime.queueOwner == QueueOwner::Graph)
+    {
+        if (executorConfig.profile != graph_executor::Profile::Serial
+            && executorConfig.profile != graph_executor::Profile::Inline)
+        {
+            return fail("runtime.queue.owner=graph 第一版只支持 serial/inline");
+        }
+        if (!hasAudioSource && audioOrder.empty() && !videoOrder.empty())
+        {
+            // 第一版只支持 video；避免静默丢弃 audio 图。
+            for (size_t index : videoOrder)
+            {
+                if (nodes[index].source)
+                    return fail("runtime.queue.owner=graph 第一版暂不支持 source 节点");
+            }
+        }
+        else if (!audioOrder.empty())
+        {
+            return fail("runtime.queue.owner=graph 第一版只支持 video 图");
+        }
+        if (runtime.queuePolicy != QueuePolicy::Block)
+            return fail("runtime.queue.owner=graph 第一版只支持 block 策略");
+    }
+
     if (runtime.queueBackend == QueueBackend::Latest)
         runtime.queuePolicy = QueuePolicy::DropOldest;
     if (runtime.queueBackend == QueueBackend::Mpmc
@@ -667,7 +704,42 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
         }
     }
 
+    std::vector<RuntimeEdge> runtimeEdges;
+    if (runtime.queueOwner == QueueOwner::Graph)
+    {
+        for (size_t from = 0; from < nodes.size(); ++from)
+        {
+            for (size_t to : nodes[from].downstream)
+            {
+                RuntimeEdge edge;
+                edge.from = from;
+                edge.to = to;
+                edge.capacity = nodes[to].inputCapacity;
+                edge.video.reset(new spsc_ring<VideoPtr>(edge.capacity));
+                const size_t edgeIndex = runtimeEdges.size();
+                runtimeEdges.push_back(std::move(edge));
+                nodes[from].outEdges.push_back(edgeIndex);
+                nodes[to].inEdges.push_back(edgeIndex);
+            }
+        }
+
+        for (size_t index = 0; index < nodes.size(); ++index)
+        {
+            Node& node = nodes[index];
+            if (node.inDegree == 0 && !node.source)
+            {
+                node.externalInput.reset(new spsc_ring<VideoPtr>(node.inputCapacity));
+            }
+            if (node.downstream.empty())
+            {
+                node.externalOutput.reset(new spsc_ring<VideoPtr>(node.outputCapacity));
+            }
+        }
+    }
+
     m_runtime = runtime;
+    m_graphOwner = runtime.queueOwner == QueueOwner::Graph;
+    m_edges = std::move(runtimeEdges);
     m_executor.setConfig(executorConfig);
     m_name = std::move(graphName);
     m_nodes = std::move(nodes);
@@ -690,6 +762,8 @@ void mediafilter_graph::clear()
     m_nodeIndex.clear();
     m_videoOrder.clear();
     m_audioOrder.clear();
+    m_edges.clear();
+    m_graphOwner = false;
     m_loaded = false;
 }
 
@@ -937,8 +1011,153 @@ void mediafilter_graph::updateEos()
 // 驱动
 // ============================================================================
 
+bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
+{
+    for (size_t edgeIndex : node.outEdges)
+    {
+        const RuntimeEdge& edge = m_edges[edgeIndex];
+        if (!edge.video || edge.video->size() >= edge.capacity)
+            return false;
+    }
+    if (node.downstream.empty() && node.externalOutput
+        && node.externalOutput->size() >= node.outputCapacity)
+    {
+        return false;
+    }
+    return true;
+}
+
+bool mediafilter_graph::edgePopInput(Node& node, VideoPtr& out)
+{
+    if (!node.inEdges.empty())
+    {
+        const size_t count = node.inEdges.size();
+        for (size_t n = 0; n < count; ++n)
+        {
+            const size_t edgeIndex = node.inEdges[(node.inputCursor + n) % count];
+            RuntimeEdge& edge = m_edges[edgeIndex];
+            if (edge.video && edge.video->try_pop(out))
+            {
+                node.inputCursor = (node.inputCursor + n + 1) % count;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    return node.externalInput && node.externalInput->try_pop(out);
+}
+
+void mediafilter_graph::edgePushOutput(Node& node, const std::vector<VideoPtr>& frames)
+{
+    for (const VideoPtr& frame : frames)
+    {
+        if (!frame)
+            continue;
+        for (size_t edgeIndex : node.outEdges)
+        {
+            RuntimeEdge& edge = m_edges[edgeIndex];
+            if (edge.video)
+                (void)edge.video->try_push(frame);
+        }
+        if (node.downstream.empty() && node.externalOutput)
+            (void)node.externalOutput->try_push(frame);
+    }
+}
+
+void mediafilter_graph::edgeDriverLoop(MediaKind kind)
+{
+    if (kind != MediaKind::Video)
+        return;
+
+    const std::vector<size_t>& order = m_videoOrder;
+    while (!m_stop.load(std::memory_order_acquire))
+    {
+        bool progressed = false;
+        for (size_t index : order)
+        {
+            Node& node = m_nodes[index];
+            if (node.source || !node.video)
+                continue;
+            if (!edgeOutputsHaveSpace(node))
+                continue;
+
+            VideoPtr input;
+            if (!edgePopInput(node, input))
+                continue;
+
+            node.edgeScratch.clear();
+            const int result = node.video->processFrame(std::move(input), node.edgeScratch);
+            if (result == MF_SUCCESS)
+            {
+                edgePushOutput(node, node.edgeScratch);
+                progressed = true;
+            }
+            else if (result != MF_ERR_EMPTY)
+            {
+                // 第一版：错误只记录在节点统计中；后续接 Error Bus。
+            }
+        }
+
+        if (progressed)
+        {
+            m_executor.wake();
+            continue;
+        }
+
+        std::unique_lock<std::mutex> lock(m_mutex);
+        if (m_dirty[0])
+        {
+            m_dirty[0] = false;
+            continue;
+        }
+        m_cv.wait_for(lock, std::chrono::milliseconds(kSourcePollIntervalMs), [this]() {
+            return m_stop.load(std::memory_order_acquire) || m_dirty[0];
+        });
+        m_dirty[0] = false;
+        if (m_stop.load(std::memory_order_acquire))
+            break;
+    }
+}
+
+bool mediafilter_graph::edgeInlinePump()
+{
+    bool progressed = false;
+    for (size_t index : m_videoOrder)
+    {
+        Node& node = m_nodes[index];
+        if (node.source || !node.video)
+            continue;
+        if (!edgeOutputsHaveSpace(node))
+            continue;
+
+        VideoPtr input;
+        if (!edgePopInput(node, input))
+            continue;
+
+        node.edgeScratch.clear();
+        const int result = node.video->processFrame(std::move(input), node.edgeScratch);
+        if (result == MF_SUCCESS)
+        {
+            edgePushOutput(node, node.edgeScratch);
+            progressed = true;
+        }
+        else if (result != MF_ERR_EMPTY)
+        {
+            // 第一版：错误只记录在节点统计中；后续接 Error Bus。
+        }
+    }
+    return progressed;
+}
+
 void mediafilter_graph::driverLoop(MediaKind kind)
 {
+    if (m_graphOwner)
+    {
+        edgeDriverLoop(kind);
+        return;
+    }
+
     const int kindIndex = (kind == MediaKind::Video) ? 0 : 1;
     const std::vector<size_t>& order = (kind == MediaKind::Video) ? m_videoOrder : m_audioOrder;
     const bool hasSource = (kind == MediaKind::Video) ? m_hasVideoSource : m_hasAudioSource;
@@ -1136,6 +1355,9 @@ bool mediafilter_graph::stageStep(size_t index)
 
 bool mediafilter_graph::inlinePump()
 {
+    if (m_graphOwner)
+        return edgeInlinePump();
+
     bool progressed = false;
     auto pumpOrder = [this, &progressed](const std::vector<size_t>& order) {
         for (size_t index : order)
@@ -1232,6 +1454,14 @@ void mediafilter_graph::markSourceProduced(size_t index, int64_t produceStartUs)
 
 size_t mediafilter_graph::inputCount(const Node& node) const
 {
+    if (m_graphOwner)
+    {
+        size_t count = node.externalInput ? node.externalInput->size() : 0;
+        for (size_t edgeIndex : node.inEdges)
+            if (m_edges[edgeIndex].video)
+                count += m_edges[edgeIndex].video->size();
+        return count;
+    }
     if (node.video)
         return node.video->inputCount();
     if (node.audio)
@@ -1241,6 +1471,14 @@ size_t mediafilter_graph::inputCount(const Node& node) const
 
 size_t mediafilter_graph::outputCount(const Node& node) const
 {
+    if (m_graphOwner)
+    {
+        size_t count = node.externalOutput ? node.externalOutput->size() : 0;
+        for (size_t edgeIndex : node.outEdges)
+            if (m_edges[edgeIndex].video)
+                count += m_edges[edgeIndex].video->size();
+        return count;
+    }
     if (node.video)
         return node.video->outputCount();
     if (node.audio)
@@ -1396,6 +1634,16 @@ int mediafilter_graph::pushVideo(const std::string& nodeId, const VideoPtr& fram
     if (node == nullptr || node->kind != MediaKind::Video || node->source || !node->upstream.empty())
         return MF_ERR_INVALID_ARG;
 
+    if (m_graphOwner)
+    {
+        if (!node->externalInput)
+            return MF_ERR_INVALID_ARG;
+        if (!node->externalInput->try_push(frame))
+            return MF_ERR_BUSY;
+        notify(MediaKind::Video);
+        return MF_SUCCESS;
+    }
+
     const int result = node->video->push(frame);
     if (result == MF_SUCCESS)
         notify(MediaKind::Video);
@@ -1423,6 +1671,14 @@ bool mediafilter_graph::pullVideo(const std::string& nodeId, VideoPtr& out)
     if (node == nullptr || node->kind != MediaKind::Video || !node->downstream.empty())
         return false;
 
+    if (m_graphOwner)
+    {
+        const bool got = node->externalOutput && node->externalOutput->try_pop(out);
+        if (got)
+            notify(MediaKind::Video);
+        return got;
+    }
+
     const bool got = node->video->pull(out);
     if (got)
         notify(MediaKind::Video);
@@ -1447,6 +1703,20 @@ size_t mediafilter_graph::pullVideo(const std::string& nodeId, std::vector<Video
     Node* node = findNode(nodeId);
     if (node == nullptr || node->kind != MediaKind::Video || !node->downstream.empty())
         return 0;
+
+    if (m_graphOwner)
+    {
+        size_t count = 0;
+        VideoPtr value;
+        while (count < maxCount && node->externalOutput && node->externalOutput->try_pop(value))
+        {
+            out.push_back(std::move(value));
+            ++count;
+        }
+        if (count > 0)
+            notify(MediaKind::Video);
+        return count;
+    }
 
     const size_t got = node->video->pull(out, maxCount);
     if (got > 0)

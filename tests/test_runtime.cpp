@@ -460,6 +460,128 @@ TEST_CASE(mediafilter_direct_process_and_produce)
     CHECK_EQ(source.stats().produceCalls, uint64_t(1));
 }
 
+TEST_CASE(runtime_graph_owned_edge_pipeline)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "capacity": 64, "policy": "block", "owner": "graph" } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough", "inputCapacity": 64, "outputCapacity": 64 },
+            { "id": "b", "type": "video.passthrough", "inputCapacity": 64, "outputCapacity": 64 },
+            { "id": "c", "type": "video.passthrough", "inputCapacity": 64, "outputCapacity": 64 }
+        ],
+        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.runtime().queueOwner == QueueOwner::Graph);
+    CHECK(graph.start());
+
+    const int count = 5000;
+    for (int i = 0; i < count; ++i)
+    {
+        auto frame = makeVideoFrame();
+        int result = MF_ERR_BUSY;
+        while (result == MF_ERR_BUSY)
+        {
+            result = graph.pushVideo("a", frame);
+            if (result == MF_ERR_BUSY)
+                std::this_thread::yield();
+        }
+
+        VideoData::SPtr output;
+        while (!graph.pullVideo("c", output))
+            std::this_thread::yield();
+    }
+    graph.stop();
+    CHECK_EQ(graph.backlog(), size_t(0));
+}
+
+TEST_CASE(runtime_graph_owned_rejects_source)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "queue": { "owner": "graph" } },
+        "nodes": [
+            { "id": "src", "type": "video.source",
+              "params": { "width": 16, "height": 16, "fps": 30, "frames": 10 } }
+        ]
+    })";
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(!graph.loadFromJson(config, &error));
+    CHECK(!error.empty());
+}
+
+TEST_CASE(runtime_graph_owned_fanout)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "queue": { "capacity": 32, "owner": "graph" } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" },
+            { "id": "c", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "b" }, { "from": "a", "to": "c" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    for (int i = 0; i < 1000; ++i)
+    {
+        auto frame = makeVideoFrame();
+        while (graph.pushVideo("a", frame) == MF_ERR_BUSY)
+            std::this_thread::yield();
+
+        VideoData::SPtr b;
+        VideoData::SPtr c;
+        while (!graph.pullVideo("b", b))
+            std::this_thread::yield();
+        while (!graph.pullVideo("c", c))
+            std::this_thread::yield();
+    }
+    graph.stop();
+}
+
+TEST_CASE(runtime_graph_owned_multi_input)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "queue": { "capacity": 32, "owner": "graph" } },
+        "nodes": [
+            { "id": "va", "type": "video.passthrough" },
+            { "id": "vb", "type": "video.passthrough" },
+            { "id": "mix", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "va", "to": "mix" }, { "from": "vb", "to": "mix" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    for (int i = 0; i < 1000; ++i)
+    {
+        auto frame = makeVideoFrame();
+        const char* port = (i % 2 == 0) ? "va" : "vb";
+        while (graph.pushVideo(port, frame) == MF_ERR_BUSY)
+            std::this_thread::yield();
+
+        VideoData::SPtr output;
+        while (!graph.pullVideo("mix", output))
+            std::this_thread::yield();
+    }
+    graph.stop();
+}
+
 TEST_CASE(media_clock_rate)
 {
     media_clock clock;

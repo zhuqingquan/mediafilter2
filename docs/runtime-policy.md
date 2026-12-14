@@ -49,6 +49,15 @@
 | `queue.capacity` | 0 | >0 时覆盖所有节点输入/输出容量 |
 | `queue.policy` | `block` | `block` / `drop-oldest` / `drop-newest` |
 | `queue.backend` | `mutex` | `mutex` / `spsc` / `latest` / `mpmc`（实验后端） |
+| `queue.owner` | `node` | `node` / `graph`（Graph-owned EdgeQueue） |
+
+`queue.owner=graph`：
+
+- 每条边一个 SPSC EdgeQueue；
+- Graph 直接调用节点的 `processFrame/produceFrame`，不经过节点内部队列；
+- 第一版支持：`serial/inline`、video、外部 push/pull、无 source；
+- 只支持 `block`；source/per-stage/audio 后续扩展；
+- 外部 producer/consumer 必须各自单线程。
 
 节点可覆盖全局队列设置：
 
@@ -265,4 +274,8 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `runtime_latest_backend_config`：latest backend 配置与策略；
 - `runtime_mpmc_multi_input`：MPMC 多上游 fan-in；
 - `runtime_per_node_queue_overrides`：节点级 backend/policy/capacity 覆盖；
+- `runtime_graph_owned_edge_pipeline`：Graph-owned 外部单链路；
+- `runtime_graph_owned_fanout`：Graph-owned 1→2 fanout；
+- `runtime_graph_owned_multi_input`：Graph-owned 多上游；
+- `runtime_graph_owned_rejects_source`：第一版 source 拒绝；
 - `media_clock_rate`：rate 改变媒体时间速度。

@@ -65,6 +65,7 @@
 #include "mediafilter2/graph/executor.h"
 #include "mediafilter2/graph/json.h"
 #include "mediafilter2/graph/runtime_policy.h"
+#include "mediafilter2/lockfree/spsc_ring.h"
 #include "mediafilter2/graph/media_kind.h"
 
 namespace zMedia
@@ -218,6 +219,22 @@ private:
         std::vector<size_t> upstream;
         std::vector<size_t> downstream;
         size_t inDegree = 0;              ///< 上游边数；SPSC 只用于 <=1
+
+        // Graph-owned EdgeQueue 路径
+        std::vector<size_t> inEdges;
+        std::vector<size_t> outEdges;
+        size_t inputCursor = 0;
+        std::unique_ptr<spsc_ring<VideoPtr>> externalInput;
+        std::unique_ptr<spsc_ring<VideoPtr>> externalOutput;
+        std::vector<VideoPtr> edgeScratch;  ///< Graph-owned 路径复用输出缓冲
+    };
+
+    struct RuntimeEdge
+    {
+        size_t from = 0;
+        size_t to = 0;
+        size_t capacity = 1;
+        std::unique_ptr<spsc_ring<VideoPtr>> video;
     };
 
     static constexpr int    kSourcePollIntervalMs = 5;  ///< 有源节点时的轮询间隔
@@ -225,6 +242,11 @@ private:
     bool build(const json::JsonValue& root, std::string* error);
 
     void driverLoop(MediaKind kind);
+    void edgeDriverLoop(MediaKind kind);
+    bool edgeInlinePump();
+    bool edgeOutputsHaveSpace(const Node& node) const;
+    bool edgePopInput(Node& node, VideoPtr& out);
+    void edgePushOutput(Node& node, const std::vector<VideoPtr>& frames);
     size_t processNode(size_t index);
     bool transferNode(size_t index);
 
@@ -253,6 +275,8 @@ private:
     std::map<std::string, size_t> m_nodeIndex;
     std::vector<size_t> m_videoOrder;
     std::vector<size_t> m_audioOrder;
+    std::vector<RuntimeEdge> m_edges;
+    bool m_graphOwner = false;
     bool m_hasVideoSource = false;
     bool m_hasAudioSource = false;
 

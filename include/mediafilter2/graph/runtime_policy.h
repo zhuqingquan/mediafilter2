@@ -26,6 +26,12 @@ enum class PipelineMode
     Playback,        ///< 媒体时钟 × rate；适合倍速播放
 };
 
+enum class QueueOwner
+{
+    Node = 0,  ///< 队列在 mediafilter 节点内部（兼容路径）
+    Graph,     ///< 队列是 Graph 的边队列（EdgeQueue 路径）
+};
+
 enum class PipelineState
 {
     Stopped = 0,
@@ -62,6 +68,9 @@ struct RuntimePolicy
 
     /// 队列后端：mutex（兼容）或 spsc（单生产者/单消费者）
     QueueBackend queueBackend = QueueBackend::Mutex;
+
+    /// 队列所有权：Node（当前兼容）或 Graph（EdgeQueue）
+    QueueOwner queueOwner = QueueOwner::Node;
 
     bool valid(std::string* error = nullptr) const;
 };

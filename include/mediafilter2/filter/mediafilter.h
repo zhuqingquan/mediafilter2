@@ -61,6 +61,7 @@
 
 #include "mediafilter2/filter/filter_result.h"
 #include "mediafilter2/lockfree/latest_slot.h"
+#include "mediafilter2/lockfree/mpmc_ring.h"
 #include "mediafilter2/lockfree/spsc_ring.h"
 
 namespace zMedia
@@ -136,6 +137,8 @@ public:
             return m_inputSpsc ? m_inputSpsc->size() : 0;
         if (backend == QueueBackend::Latest)
             return (m_inputLatest && m_inputLatest->hasNew()) ? 1 : 0;
+        if (backend == QueueBackend::Mpmc)
+            return m_inputMpmc ? m_inputMpmc->size() : 0;
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_input.size();
     }
@@ -165,6 +168,8 @@ public:
             return;  // SPSC FIFO 无法安全丢弃最旧帧
         if (backend == QueueBackend::Latest && policy != QueuePolicy::DropOldest)
             return;  // LatestSlot 只表达 drop-oldest
+        if (backend == QueueBackend::Mpmc && policy == QueuePolicy::DropOldest)
+            return;  // MPMC FIFO 不表达 drop-oldest
         m_queuePolicy.store(policy, std::memory_order_relaxed);
     }
 
@@ -205,15 +210,36 @@ public:
 
             m_inputSpsc.reset();
             m_outputSpsc.reset();
+            m_inputMpmc.reset();
+            m_outputMpmc.reset();
             m_inputLatest.reset(new latest_slot<frame_ptr>());
             m_outputLatest.reset(new latest_slot<frame_ptr>());
             m_backend.store(QueueBackend::Latest, std::memory_order_release);
             return true;
         }
 
+        if (backend == QueueBackend::Mpmc)
+        {
+            if (m_queuePolicy.load(std::memory_order_relaxed) == QueuePolicy::DropOldest)
+                return false;
+            if (!m_input.empty() || !m_output.empty())
+                return false;
+
+            m_inputSpsc.reset();
+            m_outputSpsc.reset();
+            m_inputLatest.reset();
+            m_outputLatest.reset();
+            m_inputMpmc.reset(new mpmc_ring<frame_ptr>(m_inputCapacity.load()));
+            m_outputMpmc.reset(new mpmc_ring<frame_ptr>(m_outputCapacity.load()));
+            m_backend.store(QueueBackend::Mpmc, std::memory_order_release);
+            return true;
+        }
+
         m_backend.store(QueueBackend::Mutex, std::memory_order_release);
         m_inputSpsc.reset();
         m_outputSpsc.reset();
+        m_inputMpmc.reset();
+        m_outputMpmc.reset();
         m_inputLatest.reset();
         m_outputLatest.reset();
         return true;
@@ -255,6 +281,7 @@ public:
         const QueueBackend backend = m_backend.load(std::memory_order_acquire);
         const bool spsc = backend == QueueBackend::Spsc;
         const bool latest = backend == QueueBackend::Latest;
+        const bool mpmc = backend == QueueBackend::Mpmc;
         const size_t outputCap = m_outputCapacity.load(std::memory_order_relaxed);
 
         size_t processed = 0;
@@ -264,6 +291,15 @@ public:
             if (latest)
             {
                 if (!m_inputLatest || !m_inputLatest->take(input))
+                    break;
+            }
+            else if (mpmc)
+            {
+                if (!m_inputMpmc || m_inputMpmc->size() == 0)
+                    break;
+                if (m_outputMpmc && m_outputMpmc->size() >= outputCap)
+                    break;
+                if (!m_inputMpmc->try_pop(input))
                     break;
             }
             else if (spsc)
@@ -372,12 +408,22 @@ public:
         const QueueBackend backend = m_backend.load(std::memory_order_acquire);
         const bool spsc = backend == QueueBackend::Spsc;
         const bool latest = backend == QueueBackend::Latest;
+        const bool mpmc = backend == QueueBackend::Mpmc;
         const QueuePolicy policy = m_queuePolicy.load(std::memory_order_relaxed);
         const size_t outputCap = m_outputCapacity.load(std::memory_order_relaxed);
 
         if (latest)
         {
             // LatestSlot 永远覆盖旧值，不存在输出满。
+        }
+        else if (mpmc)
+        {
+            if (m_outputMpmc && m_outputMpmc->size() >= outputCap)
+            {
+                if (policy == QueuePolicy::DropNewest)
+                    m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
+                return MF_ERR_BUSY;
+            }
         }
         else if (spsc)
         {
@@ -451,6 +497,8 @@ public:
             return m_outputSpsc && m_outputSpsc->try_pop(out);
         if (backend == QueueBackend::Latest)
             return m_outputLatest && m_outputLatest->take(out);
+        if (backend == QueueBackend::Mpmc)
+            return m_outputMpmc && m_outputMpmc->try_pop(out);
 
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_output.empty())
@@ -485,6 +533,17 @@ public:
             }
             return 0;
         }
+        if (backend == QueueBackend::Mpmc)
+        {
+            size_t count = 0;
+            frame_ptr value;
+            while (count < maxCount && m_outputMpmc && m_outputMpmc->try_pop(value))
+            {
+                out.push_back(std::move(value));
+                ++count;
+            }
+            return count;
+        }
 
         std::lock_guard<std::mutex> lock(m_mutex);
         size_t count = 0;
@@ -507,6 +566,8 @@ public:
             return m_outputSpsc ? m_outputSpsc->size() : 0;
         if (backend == QueueBackend::Latest)
             return (m_outputLatest && m_outputLatest->hasNew()) ? 1 : 0;
+        if (backend == QueueBackend::Mpmc)
+            return m_outputMpmc ? m_outputMpmc->size() : 0;
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_output.size();
     }
@@ -544,6 +605,15 @@ public:
             while (m_outputLatest && m_outputLatest->take(value))
                 ++dropped;
         }
+        else if (backend == QueueBackend::Mpmc)
+        {
+            dropped = (m_inputMpmc ? m_inputMpmc->size() : 0)
+                      + (m_outputMpmc ? m_outputMpmc->size() : 0);
+            if (m_inputMpmc)
+                m_inputMpmc->clear();
+            if (m_outputMpmc)
+                m_outputMpmc->clear();
+        }
         else if (backend == QueueBackend::Spsc)
         {
             dropped = (m_inputSpsc ? m_inputSpsc->size() : 0)
@@ -580,6 +650,11 @@ public:
         {
             return (!m_inputLatest || !m_inputLatest->hasNew())
                    && (!m_outputLatest || !m_outputLatest->hasNew());
+        }
+        if (backend == QueueBackend::Mpmc)
+        {
+            return (!m_inputMpmc || m_inputMpmc->empty())
+                   && (!m_outputMpmc || m_outputMpmc->empty());
         }
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_input.empty() && m_output.empty();
@@ -702,6 +777,26 @@ private:
                 m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
             return MF_SUCCESS;
         }
+        if (backend == QueueBackend::Mpmc)
+        {
+            if (m_inputMpmc->size() >= capacity)
+            {
+                if (policy == QueuePolicy::DropNewest)
+                {
+                    m_droppedFrames.fetch_add(1, std::memory_order_relaxed);
+                    return MF_SUCCESS;
+                }
+                m_rejectedFrames.fetch_add(1, std::memory_order_relaxed);
+                return MF_ERR_BUSY;
+            }
+            if (!m_inputMpmc->try_push(std::move(frame)))
+            {
+                m_rejectedFrames.fetch_add(1, std::memory_order_relaxed);
+                return MF_ERR_BUSY;
+            }
+            m_inputFrames.fetch_add(1, std::memory_order_relaxed);
+            return MF_SUCCESS;
+        }
         if (spsc)
         {
             if (m_inputSpsc->size() >= capacity)
@@ -770,6 +865,13 @@ private:
             m_outputFrames.fetch_add(1, std::memory_order_relaxed);
             return MF_SUCCESS;
         }
+        if (backend == QueueBackend::Mpmc)
+        {
+            if (!m_outputMpmc->try_push(std::move(frame)))
+                return MF_ERR_BUSY;
+            m_outputFrames.fetch_add(1, std::memory_order_relaxed);
+            return MF_SUCCESS;
+        }
 
         std::lock_guard<std::mutex> lock(m_mutex);
         m_output.push_back(std::move(frame));
@@ -790,6 +892,8 @@ private:
     std::unique_ptr<spsc_ring<frame_ptr>> m_outputSpsc;
     std::unique_ptr<latest_slot<frame_ptr>> m_inputLatest;
     std::unique_ptr<latest_slot<frame_ptr>> m_outputLatest;
+    std::unique_ptr<mpmc_ring<frame_ptr>> m_inputMpmc;
+    std::unique_ptr<mpmc_ring<frame_ptr>> m_outputMpmc;
     std::atomic<QueueBackend> m_backend{QueueBackend::Mutex};
     std::atomic<QueuePolicy> m_queuePolicy{QueuePolicy::Block};
 

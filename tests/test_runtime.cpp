@@ -360,6 +360,46 @@ TEST_CASE(runtime_latest_backend_config)
     CHECK(graph.runtime().queuePolicy == QueuePolicy::DropOldest);
 }
 
+TEST_CASE(runtime_mpmc_multi_input)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "capacity": 16, "policy": "block", "backend": "mpmc" } },
+        "nodes": [
+            { "id": "va", "type": "video.passthrough" },
+            { "id": "vb", "type": "video.passthrough" },
+            { "id": "mix", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "va", "to": "mix" }, { "from": "vb", "to": "mix" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.videoFilter("mix")->queueBackend() == QueueBackend::Mpmc);
+    CHECK(graph.videoFilter("va")->queueBackend() == QueueBackend::Mpmc);
+    CHECK(graph.start());
+
+    for (int i = 0; i < 100; ++i)
+    {
+        auto frame = makeVideoFrame();
+        while (graph.pushVideo("va", frame) == MF_ERR_BUSY)
+            std::this_thread::yield();
+        while (graph.pushVideo("vb", frame) == MF_ERR_BUSY)
+            std::this_thread::yield();
+
+        std::vector<VideoData::SPtr> outputs;
+        for (int attempts = 0; attempts < 1000 && outputs.empty(); ++attempts)
+        {
+            graph.pullVideo("mix", outputs, 8);
+            if (outputs.empty())
+                std::this_thread::yield();
+        }
+    }
+    graph.stop();
+}
+
 TEST_CASE(media_clock_rate)
 {
     media_clock clock;

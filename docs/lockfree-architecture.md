@@ -414,9 +414,10 @@ include/mediafilter2/lockfree/edge_queue.h
 
 - `runtime.queue.backend=spsc` 可让节点输入/输出队列使用 SPSC；
 - `runtime.queue.backend=latest` 使用 LatestSlot 实现 drop-oldest；
-- 仅 serial/inline/per-stage 且 in-degree<=1；
-- 多上游自动退回 mutex；
-- 外部 push/pull 必须单生产者/单消费者；
+- `runtime.queue.backend=mpmc` 使用 Vyukov MPMC，支持多上游 fan-in；
+- SPSC/Latest 仅 serial/inline/per-stage 且 in-degree<=1；多上游自动退回 mutex，
+  或显式使用 mpmc；
+- 外部 push/pull 必须单生产者/单消费者（SPSC/Latest）；
 - SPSC 不支持 drop-oldest，直播用 latest。
 
 后续仍需把队列所有权上移到 Graph 的 Edge/Port，并增加

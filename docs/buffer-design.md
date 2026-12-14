@@ -426,11 +426,11 @@ BufferPtr b = frames.take(); // FIFO
 | `test_async_source.cpp` | Executor source worker + 帧池、图内 `video.async_source`、停止后不再产帧 |
 | `test_executor.cpp` | Executor 线程所有权、源 worker 数量、无线程节点、重启、输出背压 |
 | `test_runtime.cpp` | RuntimePolicy、Clock、队列策略、throughput/playback、EOS、SPSC backend |
-| `test_lockfree.cpp` | SPSC RingBuffer、EdgeQueue、LatestSlot、1P1C 压力 |
+| `test_lockfree.cpp` | SPSC/MPMC RingBuffer、EdgeQueue、LatestSlot、压力测试 |
 | `test_cuda_surface.cpp` | H2D/D2H 往返、设备内存多阶段零拷贝（CUDA 可用时） |
 | `test_screen_nvenc.cpp` | 采集 slot/设备帧、XComposite 零拷贝编码计数、X11 预览节点 |
 
-当前总计 **133 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **123 个**（以构建输出为准）。
+当前总计 **136 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **126 个**（以构建输出为准）。
 
 Sanitizer 范围：
 

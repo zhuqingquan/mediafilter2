@@ -73,6 +73,16 @@ latency(us): p50=16208 p90=18759 p99=20469 max=130761
 | SPSC RingBuffer | **330.8 Mops/s** | **28.6 Mops/s** |
 | 提升 | **24.7×** | **3.0×** |
 
+4P4C（4 生产者/4 消费者，uint64）追加对比：
+
+| 后端 | Mops/s |
+| --- | ---: |
+| mutex+deque | 10.0 |
+| mpmc_ring | 6.6 |
+
+MPMC 在 4P4C 高竞争下反而慢于 mutex；它的价值是 lock-free/多生产者语义，
+不是无条件吞吐优势。因此默认仍按边使用 SPSC；fan-in 才用 MPMC。
+
 ## 4. Graph 队列对比
 
 ```bash

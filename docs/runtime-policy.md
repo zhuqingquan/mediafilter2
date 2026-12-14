@@ -48,7 +48,7 @@
 | `batch` | 8 | 每节点每次 process 的最大帧数 |
 | `queue.capacity` | 0 | >0 时覆盖所有节点输入/输出容量 |
 | `queue.policy` | `block` | `block` / `drop-oldest` / `drop-newest` |
-| `queue.backend` | `mutex` | `mutex` / `spsc` / `latest`（实验后端） |
+| `queue.backend` | `mutex` | `mutex` / `spsc` / `latest` / `mpmc`（实验后端） |
 
 `queue.backend=latest`：
 
@@ -57,6 +57,12 @@
 - 只允许 serial/inline/per-stage，且节点 in-degree <= 1；
 - 不保证 FIFO/帧数守恒，适合直播/预览；
 - 外部 producer/consumer 仍需各自单线程。
+
+`queue.backend=mpmc`：
+
+- 使用 Vyukov bounded MPMC，支持多上游 fan-in / 外部多线程 push；
+- 只支持 `block` / `drop-newest`，不支持 `drop-oldest`（用 latest）；
+- lock-free 非 wait-free；低竞争下 4P4C 可能慢于 mutex（见 benchmark）。
 
 `queue.backend=spsc` 当前限制：
 
@@ -242,4 +248,5 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `runtime_spsc_multi_input_falls_back_to_mutex`：多上游退回 mutex；
 - `mediafilter_latest_backend_drop_oldest`：LatestSlot 运行时覆盖语义；
 - `runtime_latest_backend_config`：latest backend 配置与策略；
+- `runtime_mpmc_multi_input`：MPMC 多上游 fan-in；
 - `media_clock_rate`：rate 改变媒体时间速度。

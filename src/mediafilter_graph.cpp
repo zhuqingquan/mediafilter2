@@ -513,8 +513,10 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
                     runtime.queueBackend = QueueBackend::Spsc;
                 else if (backend == "latest")
                     runtime.queueBackend = QueueBackend::Latest;
+                else if (backend == "mpmc")
+                    runtime.queueBackend = QueueBackend::Mpmc;
                 else
-                    return fail("runtime.queue.backend 必须是 mutex/spsc/latest");
+                    return fail("runtime.queue.backend 必须是 mutex/spsc/latest/mpmc");
             }
         }
     }
@@ -538,6 +540,11 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
     }
     if (runtime.queueBackend == QueueBackend::Latest)
         runtime.queuePolicy = QueuePolicy::DropOldest;
+    if (runtime.queueBackend == QueueBackend::Mpmc
+        && runtime.queuePolicy == QueuePolicy::DropOldest)
+    {
+        return fail("runtime.queue.backend=mpmc 不支持 drop-oldest；请用 latest");
+    }
 
     for (Node& node : nodes)
     {
@@ -552,9 +559,13 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
             node.video->setInputCapacity(node.inputCapacity);
             node.video->setOutputCapacity(node.outputCapacity);
             node.video->setQueuePolicy(runtime.queuePolicy);
-            if ((runtime.queueBackend == QueueBackend::Spsc
-                 || runtime.queueBackend == QueueBackend::Latest)
-                && node.inDegree <= 1)
+            if (runtime.queueBackend == QueueBackend::Mpmc)
+            {
+                (void)node.video->setQueueBackend(QueueBackend::Mpmc);
+            }
+            else if ((runtime.queueBackend == QueueBackend::Spsc
+                      || runtime.queueBackend == QueueBackend::Latest)
+                     && node.inDegree <= 1)
             {
                 (void)node.video->setQueueBackend(runtime.queueBackend);
             }
@@ -564,9 +575,13 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
             node.audio->setInputCapacity(node.inputCapacity);
             node.audio->setOutputCapacity(node.outputCapacity);
             node.audio->setQueuePolicy(runtime.queuePolicy);
-            if ((runtime.queueBackend == QueueBackend::Spsc
-                 || runtime.queueBackend == QueueBackend::Latest)
-                && node.inDegree <= 1)
+            if (runtime.queueBackend == QueueBackend::Mpmc)
+            {
+                (void)node.audio->setQueueBackend(QueueBackend::Mpmc);
+            }
+            else if ((runtime.queueBackend == QueueBackend::Spsc
+                      || runtime.queueBackend == QueueBackend::Latest)
+                     && node.inDegree <= 1)
             {
                 (void)node.audio->setQueueBackend(runtime.queueBackend);
             }

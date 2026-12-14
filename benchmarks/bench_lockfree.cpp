@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "mediafilter2/lockfree/mpmc_ring.h"
 #include "mediafilter2/lockfree/spsc_ring.h"
 
 using Clock = std::chrono::steady_clock;
@@ -103,6 +104,72 @@ double runQueue(Queue& queue, uint64_t count, T payload, uint64_t& checksum)
 }
 
 template <typename Queue>
+double runMultiQueue(Queue& queue, int producers, int consumers, uint64_t perProducer)
+{
+    const uint64_t total = static_cast<uint64_t>(producers) * perProducer;
+    std::atomic<bool> start{false};
+    std::atomic<uint64_t> consumed{0};
+    std::vector<std::thread> threads;
+
+    for (int p = 0; p < producers; ++p)
+    {
+        threads.emplace_back([&, p]() {
+            while (!start.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            const uint64_t base = static_cast<uint64_t>(p) * perProducer;
+            for (uint64_t i = 0; i < perProducer; ++i)
+            {
+                while (!queue.try_push(base + i))
+                    std::this_thread::yield();
+            }
+        });
+    }
+
+    for (int c = 0; c < consumers; ++c)
+    {
+        threads.emplace_back([&]() {
+            while (!start.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            for (;;)
+            {
+                if (consumed.load(std::memory_order_relaxed) >= total)
+                    break;
+                uint64_t value = 0;
+                if (!queue.try_pop(value))
+                {
+                    std::this_thread::yield();
+                    continue;
+                }
+                consumed.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    const auto begin = Clock::now();
+    start.store(true, std::memory_order_release);
+    for (std::thread& thread : threads)
+        thread.join();
+    return std::chrono::duration<double>(Clock::now() - begin).count();
+}
+
+template <typename Queue>
+void benchMultiQueue(const char* name, int producers, int consumers,
+                     uint64_t perProducer, int repetitions)
+{
+    std::vector<double> results;
+    for (int r = 0; r < repetitions; ++r)
+    {
+        Queue queue(4096);
+        const uint64_t total = static_cast<uint64_t>(producers) * perProducer;
+        const double seconds = runMultiQueue(queue, producers, consumers, perProducer);
+        results.push_back(total / seconds / 1e6);
+    }
+    std::sort(results.begin(), results.end());
+    std::printf("[mpmc] %-22s %dP%dC uint64: %8.1f Mops/s (median of %d)\n", name,
+                producers, consumers, results[results.size() / 2], repetitions);
+}
+
+template <typename Queue>
 void benchIntegral(const char* name, uint64_t count, int repetitions)
 {
     std::vector<double> results;
@@ -161,6 +228,10 @@ int main()
     benchSharedPtr<mutex_queue<std::shared_ptr<uint64_t>>>("mutex+deque", count, repetitions);
     benchSharedPtr<zMedia::spsc_ring<std::shared_ptr<uint64_t>>>(
         "spsc_ring", count, repetitions);
+
+    std::printf("\n");
+    benchMultiQueue<mutex_queue<uint64_t>>("mutex+deque", 4, 4, 1000000, repetitions);
+    benchMultiQueue<zMedia::mpmc_ring<uint64_t>>("mpmc_ring", 4, 4, 1000000, repetitions);
 
     return 0;
 }

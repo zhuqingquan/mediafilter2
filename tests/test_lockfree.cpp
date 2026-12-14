@@ -12,6 +12,7 @@
 
 #include "mediafilter2/lockfree/edge_queue.h"
 #include "mediafilter2/lockfree/latest_slot.h"
+#include "mediafilter2/lockfree/mpmc_ring.h"
 #include "mediafilter2/lockfree/spsc_ring.h"
 
 using namespace zMedia;
@@ -184,6 +185,91 @@ TEST_CASE(latest_slot_single_producer_single_consumer_stress)
     CHECK(!badOrder.load());
     CHECK_EQ(slot.published(), kCount);
     CHECK_EQ(slot.taken() + slot.dropped(), kCount);
+}
+
+TEST_CASE(mpmc_ring_fifo_and_full)
+{
+    mpmc_ring<int> ring(4);
+    CHECK(ring.empty());
+    for (int i = 0; i < 4; ++i)
+        CHECK(ring.try_push(i));
+    CHECK(ring.full());
+    CHECK(!ring.try_push(99));
+
+    int value = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(ring.try_pop(value));
+        CHECK_EQ(value, i);
+    }
+    CHECK(!ring.try_pop(value));
+
+    for (int i = 0; i < 100; ++i)
+    {
+        CHECK(ring.try_push(i));
+        CHECK(ring.try_pop(value));
+        CHECK_EQ(value, i);
+    }
+}
+
+TEST_CASE(mpmc_ring_multi_producer_consumer_stress)
+{
+    constexpr uint64_t kProducers = 4;
+    constexpr uint64_t kConsumers = 4;
+    constexpr uint64_t kPerProducer = 50000;
+    constexpr uint64_t kTotal = kProducers * kPerProducer;
+    mpmc_ring<uint64_t> ring(4096);
+
+    std::atomic<bool> start{false};
+    std::atomic<uint64_t> produced{0};
+    std::atomic<uint64_t> consumed{0};
+    std::atomic<uint64_t> sum{0};
+    std::atomic<uint64_t> seen{0};
+
+    std::vector<std::thread> threads;
+    for (uint64_t p = 0; p < kProducers; ++p)
+    {
+        threads.emplace_back([&, p]() {
+            while (!start.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            for (uint64_t i = 0; i < kPerProducer; ++i)
+            {
+                while (!ring.try_push(p * kPerProducer + i))
+                    std::this_thread::yield();
+                produced.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    for (uint64_t c = 0; c < kConsumers; ++c)
+    {
+        threads.emplace_back([&]() {
+            while (!start.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            for (;;)
+            {
+                if (consumed.load(std::memory_order_relaxed) >= kTotal)
+                    break;
+                uint64_t value = 0;
+                if (!ring.try_pop(value))
+                {
+                    std::this_thread::yield();
+                    continue;
+                }
+                sum.fetch_add(value, std::memory_order_relaxed);
+                consumed.fetch_add(1, std::memory_order_relaxed);
+                seen.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    start.store(true, std::memory_order_release);
+    for (std::thread& thread : threads)
+        thread.join();
+
+    CHECK_EQ(produced.load(), kTotal);
+    CHECK_EQ(consumed.load(), kTotal);
+    CHECK_EQ(seen.load(), kTotal);
+    CHECK_EQ(sum.load(), (kTotal - 1) * kTotal / 2);
 }
 
 TEST_CASE(spsc_ring_single_producer_single_consumer_stress)

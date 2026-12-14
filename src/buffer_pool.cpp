@@ -5,6 +5,7 @@
 #include "mediafilter2/buffer/buffer_pool.h"
 
 #include <algorithm>
+#include <thread>
 #include <utility>
 
 namespace zMedia
@@ -87,10 +88,19 @@ BufferPtr MediaBufferPool::acquire(const MediaBuffer::Desc& desc)
     MediaBuffer* buffer = nullptr;
     bool reused = false;
 
-    if (bufferClass->free.try_pop(buffer))
+    // MPMC 槽位可能已被其他 producer 领取但尚未发布；size()>0 说明
+    // 有空闲槽在途，等待其发布；size()==0 才真正需要 new。
+    for (;;)
     {
-        reused = true;
-        buffer->resetForReuse();
+        if (bufferClass->free.try_pop(buffer))
+        {
+            reused = true;
+            buffer->resetForReuse();
+            break;
+        }
+        if (bufferClass->free.size() == 0)
+            break;
+        std::this_thread::yield();
     }
 
     if (buffer == nullptr)

@@ -33,6 +33,7 @@
 - Graph-owned 简单链：**约 1.4–1.5×**（批次 + 末尾分支 move + edgeStats 关闭 + plain 队列）；
 - MPMC 基准矩阵：仅 4P1C 略优（10.5 vs 9.4 Mops/s）；2P/4P2C/4P4C mutex 更快；
 - BufferPool acquire/release：**79.4ns → 42.9ns**（单线程 bench）；
+- BufferPool 8 线程并发 4M ops：旧池约 **3.43 Mops/s**，新池约 **4.02 Mops/s**；新池 MPMC 空闲环在并发下仍有少量误判分配；
 - LatestSlot：单线程 publish+take **11.1ns vs mutex 11.7ns**；1P1C **82.8 vs 43.9 Mops/s**；
 - Graph-owned latest 分支：20 万次 push，a->b 边 dropped **171k**，latest 输出 dropped **24k**；
 - Graph-owned 1→2 fanout：node-spsc 约 **2.5k–2.8k source-frames/s**（fanout 深拷贝 **0.077ms/帧** 是主要成本，不是队列锁），Graph-owned + `shareFanout` **5.1M–5.2M**；

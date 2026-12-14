@@ -196,12 +196,20 @@ node per-stage:         58.1 fps
 
 ```bash
 ./build-rel/mediafilter2_buffer_bench
+./build-rel/mediafilter2_pool_bench 8 500000
 ```
 
 ```text
 [alloc] pool acquire/release 1080p: 79.4 ns/frame (基线)
 [alloc] pool acquire/release 1080p: 42.9 ns/frame (每类 MPMC 指针空闲环)
+
+8 threads x 500000:
+旧池: 2.79–3.74 Mops/s, allocations=8
+新池: 4.02–4.09 Mops/s, allocations=2000–2500 (MPMC 空闲环瞬时空)
 ```
+
+并发下 MPMC 指针环仍有少量 transient 误判分配，吞吐约提升 17%；后续可加
+thread-local cache 或更强的 in-flight 判断，进一步减少分配抖动。
 
 Graph-owned 简单链（batch + 末尾分支 move + edgeStats 默认关闭）：
 

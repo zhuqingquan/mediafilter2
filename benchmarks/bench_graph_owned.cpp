@@ -194,7 +194,8 @@ int main(int argc, char** argv)
         nodeFanout.push_back(runFanout(
             R"({ "capacity": 256, "policy": "block", "backend": "spsc" })", count));
         ownedFanout.push_back(runFanout(
-            R"({ "capacity": 256, "policy": "block", "owner": "graph" })", count));
+            R"({ "capacity": 256, "policy": "block", "owner": "graph", "shareFanout": true })",
+            count));
     }
     const Result nodeFan = median(nodeFanout);
     const Result ownedFan = median(ownedFanout);

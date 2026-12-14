@@ -65,6 +65,7 @@
 #include "mediafilter2/graph/executor.h"
 #include "mediafilter2/graph/json.h"
 #include "mediafilter2/graph/runtime_policy.h"
+#include "mediafilter2/lockfree/latest_slot.h"
 #include "mediafilter2/lockfree/spsc_ring.h"
 #include "mediafilter2/graph/media_kind.h"
 
@@ -226,6 +227,8 @@ private:
         size_t inputCursor = 0;
         std::unique_ptr<spsc_ring<VideoPtr>> externalInput;
         std::unique_ptr<spsc_ring<VideoPtr>> externalOutput;
+        std::unique_ptr<latest_slot<VideoPtr>> externalInputLatest;
+        std::unique_ptr<latest_slot<VideoPtr>> externalOutputLatest;
         std::vector<VideoPtr> edgeScratch;  ///< Graph-owned 路径复用输出缓冲
     };
 
@@ -234,7 +237,9 @@ private:
         size_t from = 0;
         size_t to = 0;
         size_t capacity = 1;
+        QueuePolicy policy = QueuePolicy::Block;
         std::unique_ptr<spsc_ring<VideoPtr>> video;
+        std::unique_ptr<latest_slot<VideoPtr>> latest;
     };
 
     static constexpr int    kSourcePollIntervalMs = 5;  ///< 有源节点时的轮询间隔

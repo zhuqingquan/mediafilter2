@@ -72,6 +72,10 @@ struct RuntimePolicy
     /// 队列所有权：Node（当前兼容）或 Graph（EdgeQueue）
     QueueOwner queueOwner = QueueOwner::Node;
 
+    /// fanout 是否共享同一帧。默认 false：除最后一个分支外 clone，
+    /// 避免原地修改的 filter 互相污染；只读分支可显式开启零拷贝。
+    bool shareFanout = false;
+
     bool valid(std::string* error = nullptr) const;
 };
 

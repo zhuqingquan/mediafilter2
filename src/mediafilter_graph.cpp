@@ -592,6 +592,13 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
                 else
                     return fail("runtime.queue.owner 必须是 node/graph");
             }
+
+            if (const json::JsonValue* shareValue = queueValue->find("shareFanout"))
+            {
+                if (!shareValue->isBool())
+                    return fail("runtime.queue.shareFanout 必须是布尔值");
+                runtime.shareFanout = shareValue->asBool();
+            }
         }
     }
 
@@ -622,8 +629,7 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
         }
         if (!audioOrder.empty())
             return fail("runtime.queue.owner=graph 第一版只支持 video 图");
-        if (runtime.queuePolicy != QueuePolicy::Block)
-            return fail("runtime.queue.owner=graph 第一版只支持 block 策略");
+
     }
 
     if (runtime.queueBackend == QueueBackend::Latest)
@@ -705,7 +711,12 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
                 edge.from = from;
                 edge.to = to;
                 edge.capacity = nodes[to].inputCapacity;
-                edge.video.reset(new spsc_ring<VideoPtr>(edge.capacity));
+                edge.policy = nodes[to].video ? nodes[to].video->queuePolicy()
+                                              : QueuePolicy::Block;
+                if (edge.policy == QueuePolicy::DropOldest)
+                    edge.latest.reset(new latest_slot<VideoPtr>());
+                else
+                    edge.video.reset(new spsc_ring<VideoPtr>(edge.capacity));
                 const size_t edgeIndex = runtimeEdges.size();
                 runtimeEdges.push_back(std::move(edge));
                 nodes[from].outEdges.push_back(edgeIndex);
@@ -716,13 +727,21 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
         for (size_t index = 0; index < nodes.size(); ++index)
         {
             Node& node = nodes[index];
+            const QueuePolicy policy = node.video ? node.video->queuePolicy()
+                                                  : QueuePolicy::Block;
             if (node.inDegree == 0 && !node.source)
             {
-                node.externalInput.reset(new spsc_ring<VideoPtr>(node.inputCapacity));
+                if (policy == QueuePolicy::DropOldest)
+                    node.externalInputLatest.reset(new latest_slot<VideoPtr>());
+                else
+                    node.externalInput.reset(new spsc_ring<VideoPtr>(node.inputCapacity));
             }
             if (node.downstream.empty())
             {
-                node.externalOutput.reset(new spsc_ring<VideoPtr>(node.outputCapacity));
+                if (policy == QueuePolicy::DropOldest)
+                    node.externalOutputLatest.reset(new latest_slot<VideoPtr>());
+                else
+                    node.externalOutput.reset(new spsc_ring<VideoPtr>(node.outputCapacity));
             }
         }
     }
@@ -962,6 +981,8 @@ bool mediafilter_graph::kindEnded(MediaKind kind) const
             return false;
         for (const RuntimeEdge& edge : m_edges)
         {
+            if (edge.latest && edge.latest->hasNew())
+                return false;
             if (edge.video && edge.video->size() > 0)
                 return false;
         }
@@ -969,7 +990,11 @@ bool mediafilter_graph::kindEnded(MediaKind kind) const
         {
             if (node.externalInput && node.externalInput->size() > 0)
                 return false;
+            if (node.externalInputLatest && node.externalInputLatest->hasNew())
+                return false;
             if (node.externalOutput && node.externalOutput->size() > 0)
+                return false;
+            if (node.externalOutputLatest && node.externalOutputLatest->hasNew())
                 return false;
         }
         return true;
@@ -1041,13 +1066,20 @@ bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
     for (size_t edgeIndex : node.outEdges)
     {
         const RuntimeEdge& edge = m_edges[edgeIndex];
+        if (edge.policy != QueuePolicy::Block)
+            continue;
         if (!edge.video || edge.video->size() >= edge.capacity)
             return false;
     }
-    if (node.downstream.empty() && node.externalOutput
-        && node.externalOutput->size() >= node.outputCapacity)
+    if (node.downstream.empty())
     {
-        return false;
+        const QueuePolicy policy = node.video ? node.video->queuePolicy()
+                                              : QueuePolicy::Block;
+        if (policy == QueuePolicy::Block && node.externalOutput
+            && node.externalOutput->size() >= node.outputCapacity)
+        {
+            return false;
+        }
     }
     return true;
 }
@@ -1061,7 +1093,9 @@ bool mediafilter_graph::edgePopInput(Node& node, VideoPtr& out)
         {
             const size_t edgeIndex = node.inEdges[(node.inputCursor + n) % count];
             RuntimeEdge& edge = m_edges[edgeIndex];
-            if (edge.video && edge.video->try_pop(out))
+            const bool got = edge.latest ? edge.latest->take(out)
+                                         : (edge.video && edge.video->try_pop(out));
+            if (got)
             {
                 node.inputCursor = (node.inputCursor + n + 1) % count;
                 return true;
@@ -1070,23 +1104,48 @@ bool mediafilter_graph::edgePopInput(Node& node, VideoPtr& out)
         return false;
     }
 
+    if (node.externalInputLatest)
+        return node.externalInputLatest->take(out);
     return node.externalInput && node.externalInput->try_pop(out);
 }
 
 void mediafilter_graph::edgePushOutput(Node& node, const std::vector<VideoPtr>& frames)
 {
+    const size_t outCount = node.outEdges.size();
+    const bool external = node.downstream.empty();
+    const size_t destinations = outCount + (external ? 1 : 0);
+
     for (const VideoPtr& frame : frames)
     {
         if (!frame)
             continue;
-        for (size_t edgeIndex : node.outEdges)
+
+        for (size_t i = 0; i < destinations; ++i)
         {
-            RuntimeEdge& edge = m_edges[edgeIndex];
-            if (edge.video)
-                (void)edge.video->try_push(frame);
+            VideoPtr payload;
+            if (m_runtime.shareFanout || destinations == 1 || i + 1 == destinations)
+                payload = frame;
+            else
+                payload = cloneVideoFrame(frame);
+            if (!payload)
+                continue;
+
+            if (i < outCount)
+            {
+                RuntimeEdge& edge = m_edges[node.outEdges[i]];
+                if (edge.latest)
+                    (void)edge.latest->publish(payload);
+                else if (edge.video)
+                    (void)edge.video->try_push(payload);
+            }
+            else
+            {
+                if (node.externalOutputLatest)
+                    (void)node.externalOutputLatest->publish(payload);
+                else if (node.externalOutput)
+                    (void)node.externalOutput->try_push(payload);
+            }
         }
-        if (node.downstream.empty() && node.externalOutput)
-            (void)node.externalOutput->try_push(frame);
     }
 }
 
@@ -1555,9 +1614,16 @@ size_t mediafilter_graph::inputCount(const Node& node) const
     if (m_graphOwner)
     {
         size_t count = node.externalInput ? node.externalInput->size() : 0;
+        if (node.externalInputLatest && node.externalInputLatest->hasNew())
+            ++count;
         for (size_t edgeIndex : node.inEdges)
-            if (m_edges[edgeIndex].video)
-                count += m_edges[edgeIndex].video->size();
+        {
+            const RuntimeEdge& edge = m_edges[edgeIndex];
+            if (edge.latest)
+                count += edge.latest->hasNew() ? 1 : 0;
+            else if (edge.video)
+                count += edge.video->size();
+        }
         return count;
     }
     if (node.video)
@@ -1572,9 +1638,16 @@ size_t mediafilter_graph::outputCount(const Node& node) const
     if (m_graphOwner)
     {
         size_t count = node.externalOutput ? node.externalOutput->size() : 0;
+        if (node.externalOutputLatest && node.externalOutputLatest->hasNew())
+            ++count;
         for (size_t edgeIndex : node.outEdges)
-            if (m_edges[edgeIndex].video)
-                count += m_edges[edgeIndex].video->size();
+        {
+            const RuntimeEdge& edge = m_edges[edgeIndex];
+            if (edge.latest)
+                count += edge.latest->hasNew() ? 1 : 0;
+            else if (edge.video)
+                count += edge.video->size();
+        }
         return count;
     }
     if (node.video)
@@ -1771,7 +1844,9 @@ bool mediafilter_graph::pullVideo(const std::string& nodeId, VideoPtr& out)
 
     if (m_graphOwner)
     {
-        const bool got = node->externalOutput && node->externalOutput->try_pop(out);
+        const bool got = node->externalOutputLatest
+                             ? node->externalOutputLatest->take(out)
+                             : (node->externalOutput && node->externalOutput->try_pop(out));
         if (got)
             notify(MediaKind::Video);
         return got;
@@ -1806,10 +1881,22 @@ size_t mediafilter_graph::pullVideo(const std::string& nodeId, std::vector<Video
     {
         size_t count = 0;
         VideoPtr value;
-        while (count < maxCount && node->externalOutput && node->externalOutput->try_pop(value))
+        if (node->externalOutputLatest)
         {
-            out.push_back(std::move(value));
-            ++count;
+            if (maxCount > 0 && node->externalOutputLatest->take(value))
+            {
+                out.push_back(std::move(value));
+                count = 1;
+            }
+        }
+        else
+        {
+            while (count < maxCount && node->externalOutput
+                   && node->externalOutput->try_pop(value))
+            {
+                out.push_back(std::move(value));
+                ++count;
+            }
         }
         if (count > 0)
             notify(MediaKind::Video);

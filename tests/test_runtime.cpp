@@ -5,6 +5,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -527,6 +528,80 @@ TEST_CASE(runtime_graph_owned_source_eos)
     }
     CHECK_EQ(frames.size(), size_t(10));
     CHECK(graph.waitForEos(2000));
+    graph.stop();
+}
+
+TEST_CASE(runtime_graph_owned_fanout_clones_branches)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "capacity": 16, "policy": "block", "owner": "graph" } },
+        "nodes": [
+            { "id": "src", "type": "video.source",
+              "params": { "width": 64, "height": 32, "fps": 1000, "frames": 1 } },
+            { "id": "flip", "type": "video.flip" },
+            { "id": "plain", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "src", "to": "flip" }, { "from": "src", "to": "plain" } ]
+    })";
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    std::vector<VideoData::SPtr> flipped;
+    std::vector<VideoData::SPtr> plain;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while ((flipped.empty() || plain.empty()) && std::chrono::steady_clock::now() < deadline)
+    {
+        graph.pullVideo("flip", flipped, 4);
+        graph.pullVideo("plain", plain, 4);
+        if (flipped.empty() || plain.empty())
+            std::this_thread::yield();
+    }
+    CHECK_EQ(flipped.size(), size_t(1));
+    CHECK_EQ(plain.size(), size_t(1));
+    if (!flipped.empty() && !plain.empty())
+    {
+        auto f = flipped[0]->getRawData();
+        auto p = plain[0]->getRawData();
+        CHECK(f != nullptr && p != nullptr);
+        if (f && p)
+            CHECK(std::memcmp(f->data(), p->data(), f->size()) != 0);
+    }
+    graph.stop();
+}
+
+TEST_CASE(runtime_graph_owned_latest_branch)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "throughput",
+                     "queue": { "capacity": 32, "policy": "block", "owner": "graph" } },
+        "nodes": [
+            { "id": "src", "type": "video.source",
+              "params": { "width": 16, "height": 16, "fps": 1000, "frames": 10 } },
+            { "id": "latest", "type": "video.passthrough",
+              "queue": { "backend": "latest", "capacity": 2 } },
+            { "id": "block", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "src", "to": "latest" }, { "from": "src", "to": "block" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    std::vector<VideoData::SPtr> latest;
+    graph.pullVideo("latest", latest, 16);
+    CHECK_EQ(latest.size(), size_t(1));
+
+    std::vector<VideoData::SPtr> blocked;
+    graph.pullVideo("block", blocked, 32);
+    CHECK_EQ(blocked.size(), size_t(10));
     graph.stop();
 }
 

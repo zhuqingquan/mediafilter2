@@ -425,8 +425,10 @@ include/mediafilter2/lockfree/edge_queue.h
 - 外部 push/pull 必须单生产者/单消费者（SPSC/Latest）；
 - SPSC 不支持 drop-oldest，直播用 latest。
 
-后续仍需把 Graph-owned 路径扩展到 audio、补边级策略/统计。Graph-owned
+后续仍需把 Graph-owned 路径扩展到 audio、补边级统计。Graph-owned
 per-stage screen 已修复 source pacing，当前 58fps 与 node 路径持平。
+Graph-owned 边级策略（block/latest/drop-newest）与 fanout clone/shareFanout
+已接入。
 
 ### Phase 3：节点去队列锁
 

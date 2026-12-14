@@ -17,6 +17,8 @@
 | Graph-owned EdgeQueue 第一版 | ✅ | serial/inline/per-stage、video、source、external push/pull、fanout、multi-input、EOS |
 | Graph-owned source/EOS | ✅ | video.source 与 screen source 可直接产帧到边队列；源结束+边排空后 EOS |
 | Graph-owned per-stage | ✅ | screen 链 58fps，与 node per-stage 持平 |
+| Graph-owned 边级策略 | ✅ | 下游节点 block/latest/drop-newest 独立生效 |
+| fanout 隔离 | ✅ | 默认 clone 分支；`queue.shareFanout` 只读零拷贝 opt-in |
 | per-stage 修复 | ✅ | 输出满时仍 transfer；wake generation 消除 lost wakeup |
 
 ## 2. Benchmark 摘要
@@ -25,7 +27,7 @@
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**；per-stage **3.49M vs 1.62M（2.15×）**；
 - 节点直连：push/process/pull **26.4 ns** vs processFrame **5.9 ns（4.51×）**；
 - Graph-owned 简单链：**0.94×**（没有性能优势，结构收益为主）；
-- Graph-owned 1→2 fanout：node-spsc 约 **2.8k source-frames/s**（异常低，待查），Graph-owned **3.67M**；
+- Graph-owned 1→2 fanout：node-spsc 约 **2.5k–2.8k source-frames/s**（fanout 深拷贝 **0.077ms/帧** 是主要成本，不是队列锁），Graph-owned + `shareFanout` **2.5M–3.7M**；
 - MPMC 4P4C：mutex **10.0 Mops/s** vs mpmc **6.6 Mops/s**（高竞争下 MPMC 不占优）；
 - Graph-owned screen source：修复 source pacing（用 produce 开始时间而非结束时间）后，
   per-stage screen **57.8–58.2 fps**，与 node per-stage **58.1 fps** 持平。
@@ -35,7 +37,6 @@
 | 项 | 目标 |
 | --- | --- |
 | Graph-owned audio | 音频 EdgeQueue/A-V 边界 |
-| 边级策略 | fanout 分支独立 block/latest/drop |
 | 边级统计 | dropped/backpressure/latency |
 
 

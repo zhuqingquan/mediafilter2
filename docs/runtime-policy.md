@@ -51,7 +51,7 @@
 | `queue.backend` | `auto` | `auto` / `mutex` / `spsc` / `latest` / `mpmc` |
 | `queue.owner` | `node` | `node` / `graph`（Graph-owned EdgeQueue） |
 | `queue.shareFanout` | false | Graph-owned fanout 零拷贝共享；默认 clone 分支 |
-| `queue.edgeStats` | false | 边级延迟直方图；关闭时只保留基础计数（Graph-owned） |
+| `queue.edgeStats` | false | 开启才记录边级 pushed/popped/dropped/backpressure/延迟（Graph-owned） |
 
 `queue.owner=graph`：
 

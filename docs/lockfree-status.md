@@ -20,7 +20,7 @@
 | Graph-owned 边级策略 | ✅ | 下游节点 block/latest/drop-newest 独立生效 |
 | fanout 隔离 | ✅ | 默认 clone 分支；`queue.shareFanout` 只读零拷贝 opt-in |
 | Graph-owned audio | ✅ | audio source/gain/passthrough 边队列、A/V 源、EOS |
-| 边级统计 | ✅ | 内部边 + external input/output；基础计数常开，`edgeStats` 开启延迟直方图 |
+| 边级统计 | ✅ | `edgeStats=true` 时记录内部/外部边计数与延迟；默认关闭零开销 |
 | BufferPool 空闲环 | ✅ | 每类 MPMC 指针环，release 无池锁，统计原子化 |
 | per-stage 修复 | ✅ | 输出满时仍 transfer；wake generation 消除 lost wakeup |
 
@@ -29,7 +29,7 @@
 - SPSC vs mutex 1P1C：uint64 **330.8 vs 13.4 Mops/s**；shared_ptr **28.6 vs 9.6 Mops/s**；
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**；per-stage **3.49M vs 1.62M（2.15×）**；
 - 节点直连：push/process/pull **26.4 ns** vs processFrame **5.9 ns（4.51×）**；
-- Graph-owned 简单链：**1.42–1.48×**（批次 + 末尾分支 move + 统计默认关闭）；
+- Graph-owned 简单链：**约 1.4–1.5×**（批次 + 末尾分支 move + 统计默认关闭）；
 - BufferPool acquire/release：**79.4ns → 42.9ns**（单线程 bench）；
 - LatestSlot：单线程 publish+take **11.1ns vs mutex 11.7ns**；1P1C **82.8 vs 43.9 Mops/s**；
 - Graph-owned latest 分支：20 万次 push，a->b 边 dropped **171k**，latest 输出 dropped **24k**；

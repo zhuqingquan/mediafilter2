@@ -1177,7 +1177,7 @@ bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
         {
             if (!edge.video || edge.video->size() >= edge.capacity)
             {
-                if (edge.stats)
+                if (m_runtime.edgeStats && edge.stats)
                     const_cast<RuntimeEdge&>(edge).stats->backpressure.fetch_add(
                         1, std::memory_order_relaxed);
                 return false;
@@ -1187,7 +1187,7 @@ bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
         {
             if (!edge.audio || edge.audio->size() >= edge.capacity)
             {
-                if (edge.stats)
+                if (m_runtime.edgeStats && edge.stats)
                     const_cast<RuntimeEdge&>(edge).stats->backpressure.fetch_add(
                         1, std::memory_order_relaxed);
                 return false;
@@ -1204,7 +1204,7 @@ bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
             if (node.kind == MediaKind::Video && node.externalOutput
                 && node.externalOutput->size() >= node.outputCapacity)
             {
-                if (node.externalOutputStats)
+                if (m_runtime.edgeStats && node.externalOutputStats)
                     node.externalOutputStats->backpressure.fetch_add(
                         1, std::memory_order_relaxed);
                 return false;
@@ -1212,7 +1212,7 @@ bool mediafilter_graph::edgeOutputsHaveSpace(const Node& node) const
             if (node.kind == MediaKind::Audio && node.externalOutputAudio
                 && node.externalOutputAudio->size() >= node.outputCapacity)
             {
-                if (node.externalOutputStats)
+                if (m_runtime.edgeStats && node.externalOutputStats)
                     node.externalOutputStats->backpressure.fetch_add(
                         1, std::memory_order_relaxed);
                 return false;
@@ -1236,13 +1236,8 @@ bool mediafilter_graph::edgePopInput(Node& node, VideoPtr& out)
                                          : (edge.video && edge.video->try_pop(item));
             if (got)
             {
-                if (edge.stats)
-                {
-                    if (m_runtime.edgeStats)
-                        recordEdgePop(*edge.stats, item.enqueueUs);
-                    else
-                        edge.stats->popped.fetch_add(1, std::memory_order_relaxed);
-                }
+                if (m_runtime.edgeStats && edge.stats)
+                    recordEdgePop(*edge.stats, item.enqueueUs);
                 out = std::move(item.frame);
                 node.inputCursor = (node.inputCursor + n + 1) % count;
                 return true;
@@ -1257,13 +1252,8 @@ bool mediafilter_graph::edgePopInput(Node& node, VideoPtr& out)
                          : (node.externalInput && node.externalInput->try_pop(item));
     if (got)
     {
-        if (node.externalInputStats)
-        {
-            if (m_runtime.edgeStats)
-                recordEdgePop(*node.externalInputStats, item.enqueueUs);
-            else
-                node.externalInputStats->popped.fetch_add(1, std::memory_order_relaxed);
-        }
+        if (m_runtime.edgeStats && node.externalInputStats)
+            recordEdgePop(*node.externalInputStats, item.enqueueUs);
         out = std::move(item.frame);
     }
     return got;
@@ -1311,7 +1301,7 @@ void mediafilter_graph::edgePushOutput(Node& node, std::vector<VideoPtr>& frames
                     pushed = edge.video->try_push(std::move(item));
                     dropped = !pushed;
                 }
-                if (edge.stats)
+                if (m_runtime.edgeStats && edge.stats)
                 {
                     if (pushed)
                         edge.stats->pushed.fetch_add(1, std::memory_order_relaxed);
@@ -1333,7 +1323,7 @@ void mediafilter_graph::edgePushOutput(Node& node, std::vector<VideoPtr>& frames
                     pushed = node.externalOutput->try_push(std::move(item));
                     dropped = !pushed;
                 }
-                if (node.externalOutputStats)
+                if (m_runtime.edgeStats && node.externalOutputStats)
                 {
                     if (pushed)
                         node.externalOutputStats->pushed.fetch_add(
@@ -1361,13 +1351,8 @@ bool mediafilter_graph::edgePopInputAudio(Node& node, AudioPtr& out)
                                               : (edge.audio && edge.audio->try_pop(item));
             if (got)
             {
-                if (edge.stats)
-                {
-                    if (m_runtime.edgeStats)
-                        recordEdgePop(*edge.stats, item.enqueueUs);
-                    else
-                        edge.stats->popped.fetch_add(1, std::memory_order_relaxed);
-                }
+                if (m_runtime.edgeStats && edge.stats)
+                    recordEdgePop(*edge.stats, item.enqueueUs);
                 out = std::move(item.frame);
                 node.inputCursor = (node.inputCursor + n + 1) % count;
                 return true;
@@ -1381,13 +1366,8 @@ bool mediafilter_graph::edgePopInputAudio(Node& node, AudioPtr& out)
                          : (node.externalInputAudio && node.externalInputAudio->try_pop(item));
     if (got)
     {
-        if (node.externalInputStats)
-        {
-            if (m_runtime.edgeStats)
-                recordEdgePop(*node.externalInputStats, item.enqueueUs);
-            else
-                node.externalInputStats->popped.fetch_add(1, std::memory_order_relaxed);
-        }
+        if (m_runtime.edgeStats && node.externalInputStats)
+            recordEdgePop(*node.externalInputStats, item.enqueueUs);
         out = std::move(item.frame);
     }
     return got;
@@ -1434,7 +1414,7 @@ void mediafilter_graph::edgePushOutputAudio(Node& node, std::vector<AudioPtr>& f
                     pushed = edge.audio->try_push(std::move(item));
                     dropped = !pushed;
                 }
-                if (edge.stats)
+                if (m_runtime.edgeStats && edge.stats)
                 {
                     if (pushed)
                         edge.stats->pushed.fetch_add(1, std::memory_order_relaxed);
@@ -2220,7 +2200,7 @@ int mediafilter_graph::pushVideo(const std::string& nodeId, const VideoPtr& fram
         if (node->externalInputLatest)
         {
             const bool dropped = node->externalInputLatest->publish(std::move(item));
-            if (stats)
+            if (m_runtime.edgeStats && stats)
             {
                 stats->pushed.fetch_add(1, std::memory_order_relaxed);
                 if (dropped)
@@ -2233,17 +2213,17 @@ int mediafilter_graph::pushVideo(const std::string& nodeId, const VideoPtr& fram
             return MF_ERR_INVALID_ARG;
         if (!node->externalInput->try_push(std::move(item)))
         {
-            if (stats)
+            if (m_runtime.edgeStats && stats)
                 stats->backpressure.fetch_add(1, std::memory_order_relaxed);
             if (node->video && node->video->queuePolicy() == QueuePolicy::DropNewest)
             {
-                if (stats)
+                if (m_runtime.edgeStats && stats)
                     stats->dropped.fetch_add(1, std::memory_order_relaxed);
                 return MF_SUCCESS;
             }
             return MF_ERR_BUSY;
         }
-        if (stats)
+        if (m_runtime.edgeStats && stats)
             stats->pushed.fetch_add(1, std::memory_order_relaxed);
         notify(MediaKind::Video);
         return MF_SUCCESS;
@@ -2273,7 +2253,7 @@ int mediafilter_graph::pushAudio(const std::string& nodeId, const AudioPtr& fram
         if (node->externalInputAudioLatest)
         {
             const bool dropped = node->externalInputAudioLatest->publish(std::move(item));
-            if (stats)
+            if (m_runtime.edgeStats && stats)
             {
                 stats->pushed.fetch_add(1, std::memory_order_relaxed);
                 if (dropped)
@@ -2286,17 +2266,17 @@ int mediafilter_graph::pushAudio(const std::string& nodeId, const AudioPtr& fram
             return MF_ERR_INVALID_ARG;
         if (!node->externalInputAudio->try_push(std::move(item)))
         {
-            if (stats)
+            if (m_runtime.edgeStats && stats)
                 stats->backpressure.fetch_add(1, std::memory_order_relaxed);
             if (node->audio && node->audio->queuePolicy() == QueuePolicy::DropNewest)
             {
-                if (stats)
+                if (m_runtime.edgeStats && stats)
                     stats->dropped.fetch_add(1, std::memory_order_relaxed);
                 return MF_SUCCESS;
             }
             return MF_ERR_BUSY;
         }
-        if (stats)
+        if (m_runtime.edgeStats && stats)
             stats->pushed.fetch_add(1, std::memory_order_relaxed);
         notify(MediaKind::Audio);
         return MF_SUCCESS;
@@ -2322,14 +2302,8 @@ bool mediafilter_graph::pullVideo(const std::string& nodeId, VideoPtr& out)
                              : (node->externalOutput && node->externalOutput->try_pop(item));
         if (got)
         {
-            if (node->externalOutputStats)
-            {
-                if (m_runtime.edgeStats)
-                    recordEdgePop(*node->externalOutputStats, item.enqueueUs);
-                else
-                    node->externalOutputStats->popped.fetch_add(
-                        1, std::memory_order_relaxed);
-            }
+            if (m_runtime.edgeStats && node->externalOutputStats)
+                recordEdgePop(*node->externalOutputStats, item.enqueueUs);
             out = std::move(item.frame);
             notify(MediaKind::Video);
         }
@@ -2357,14 +2331,8 @@ bool mediafilter_graph::pullAudio(const std::string& nodeId, AudioPtr& out)
                                 && node->externalOutputAudio->try_pop(item));
         if (got)
         {
-            if (node->externalOutputStats)
-            {
-                if (m_runtime.edgeStats)
-                    recordEdgePop(*node->externalOutputStats, item.enqueueUs);
-                else
-                    node->externalOutputStats->popped.fetch_add(
-                        1, std::memory_order_relaxed);
-            }
+            if (m_runtime.edgeStats && node->externalOutputStats)
+                recordEdgePop(*node->externalOutputStats, item.enqueueUs);
             out = std::move(item.frame);
             notify(MediaKind::Audio);
         }
@@ -2392,14 +2360,8 @@ size_t mediafilter_graph::pullVideo(const std::string& nodeId, std::vector<Video
         {
             if (maxCount > 0 && node->externalOutputLatest->take(item))
             {
-                if (node->externalOutputStats)
-                {
-                    if (m_runtime.edgeStats)
-                        recordEdgePop(*node->externalOutputStats, item.enqueueUs);
-                    else
-                        node->externalOutputStats->popped.fetch_add(
-                            1, std::memory_order_relaxed);
-                }
+                if (m_runtime.edgeStats && node->externalOutputStats)
+                    recordEdgePop(*node->externalOutputStats, item.enqueueUs);
                 out.push_back(std::move(item.frame));
                 count = 1;
             }
@@ -2409,14 +2371,8 @@ size_t mediafilter_graph::pullVideo(const std::string& nodeId, std::vector<Video
             while (count < maxCount && node->externalOutput
                    && node->externalOutput->try_pop(item))
             {
-                if (node->externalOutputStats)
-                {
-                    if (m_runtime.edgeStats)
-                        recordEdgePop(*node->externalOutputStats, item.enqueueUs);
-                    else
-                        node->externalOutputStats->popped.fetch_add(
-                            1, std::memory_order_relaxed);
-                }
+                if (m_runtime.edgeStats && node->externalOutputStats)
+                    recordEdgePop(*node->externalOutputStats, item.enqueueUs);
                 out.push_back(std::move(item.frame));
                 ++count;
             }
@@ -2447,14 +2403,8 @@ size_t mediafilter_graph::pullAudio(const std::string& nodeId, std::vector<Audio
         {
             if (maxCount > 0 && node->externalOutputAudioLatest->take(item))
             {
-                if (node->externalOutputStats)
-                {
-                    if (m_runtime.edgeStats)
-                        recordEdgePop(*node->externalOutputStats, item.enqueueUs);
-                    else
-                        node->externalOutputStats->popped.fetch_add(
-                            1, std::memory_order_relaxed);
-                }
+                if (m_runtime.edgeStats && node->externalOutputStats)
+                    recordEdgePop(*node->externalOutputStats, item.enqueueUs);
                 out.push_back(std::move(item.frame));
                 count = 1;
             }
@@ -2464,14 +2414,8 @@ size_t mediafilter_graph::pullAudio(const std::string& nodeId, std::vector<Audio
             while (count < maxCount && node->externalOutputAudio
                    && node->externalOutputAudio->try_pop(item))
             {
-                if (node->externalOutputStats)
-                {
-                    if (m_runtime.edgeStats)
-                        recordEdgePop(*node->externalOutputStats, item.enqueueUs);
-                    else
-                        node->externalOutputStats->popped.fetch_add(
-                            1, std::memory_order_relaxed);
-                }
+                if (m_runtime.edgeStats && node->externalOutputStats)
+                    recordEdgePop(*node->externalOutputStats, item.enqueueUs);
                 out.push_back(std::move(item.frame));
                 ++count;
             }

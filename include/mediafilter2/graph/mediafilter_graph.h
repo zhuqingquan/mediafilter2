@@ -245,6 +245,7 @@ private:
     void edgeDriverLoop(MediaKind kind);
     bool edgeInlinePump();
     bool edgeOutputsHaveSpace(const Node& node) const;
+    int produceEdgeSource(size_t index);
     bool edgePopInput(Node& node, VideoPtr& out);
     void edgePushOutput(Node& node, const std::vector<VideoPtr>& frames);
     size_t processNode(size_t index);

@@ -55,7 +55,7 @@
 
 - 每条边一个 SPSC EdgeQueue；
 - Graph 直接调用节点的 `processFrame/produceFrame`，不经过节点内部队列；
-- 第一版支持：`serial/inline`、video、外部 push/pull、无 source；
+- 第一版支持：`serial/inline`、video、source、外部 push/pull、fanout、multi-input、EOS；
 - 只支持 `block`；source/per-stage/audio 后续扩展；
 - 外部 producer/consumer 必须各自单线程。
 

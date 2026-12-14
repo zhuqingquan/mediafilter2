@@ -154,7 +154,7 @@ graph.stop();
   `backend=mpmc` 用于多上游 fan-in；节点可用 `queue.backend/policy/capacity`
   覆盖全局策略（如 encoder block、display latest）；节点支持
   `processFrame/emit` 直连；`queue.owner=graph` 可在 serial/inline
-  video 外部 push 图上启用 Graph-owned EdgeQueue；
+  video（含 source）图上启用 Graph-owned EdgeQueue；
 - **端口**：没有上游的节点是输入端口，没有下游的节点是输出端口，外部只与端口交互；
 - **边语义**：一个节点有多条输出边时帧会广播，除最后一条分支外都会做**深拷贝**，
   避免多个分支共享同一帧被原地修改；多条输入边进入同一节点时按到达顺序入队；
@@ -371,6 +371,7 @@ mediafilter2/
 ├── docs/
 │   ├── application-scenarios.md # ★ 业务场景清单（持续补充）
 │   ├── lockfree-architecture.md # ★ 无锁数据面/RingBuffer 设计
+│   ├── lockfree-status.md       # ★ 无锁优化已完成/待优化状态
 │   ├── benchmarks/              # ★ benchmark 记录与前后对比
 │   ├── architecture-review.md   # ★ 架构评审与路线图
 │   ├── buffer-design.md         # ★ 内存/缓冲/零拷贝设计
@@ -481,7 +482,8 @@ XComposite 消除了采集侧的 CPU 像素拷贝，但 GPU 合成所有窗口�
 
 业务场景与架构能力映射见
 [docs/application-scenarios.md](docs/application-scenarios.md)；无锁数据面设计见
-[docs/lockfree-architecture.md](docs/lockfree-architecture.md)；完整的架构评审见
+[docs/lockfree-architecture.md](docs/lockfree-architecture.md)；优化状态见
+[docs/lockfree-status.md](docs/lockfree-status.md)；完整的架构评审见
 [docs/architecture-review.md](docs/architecture-review.md)，包括：
 
 - 与 GStreamer / WebRTC / libobs / MediaPipe / FFmpeg / DeepStream / PipeWire 的对照；

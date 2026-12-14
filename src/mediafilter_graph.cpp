@@ -619,19 +619,8 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
         {
             return fail("runtime.queue.owner=graph 第一版只支持 serial/inline");
         }
-        if (!hasAudioSource && audioOrder.empty() && !videoOrder.empty())
-        {
-            // 第一版只支持 video；避免静默丢弃 audio 图。
-            for (size_t index : videoOrder)
-            {
-                if (nodes[index].source)
-                    return fail("runtime.queue.owner=graph 第一版暂不支持 source 节点");
-            }
-        }
-        else if (!audioOrder.empty())
-        {
+        if (!audioOrder.empty())
             return fail("runtime.queue.owner=graph 第一版只支持 video 图");
-        }
         if (runtime.queuePolicy != QueuePolicy::Block)
             return fail("runtime.queue.owner=graph 第一版只支持 block 策略");
     }
@@ -832,7 +821,11 @@ bool mediafilter_graph::start()
         graph_executor::SourceTask task;
         task.nodeId = node.id;
         task.dedicated = node.dedicatedWorker;
-        task.produce = [this, index]() -> int { return produceSource(index); };
+        task.produce = [this, index]() -> int {
+            if (m_graphOwner)
+                return produceEdgeSource(index);
+            return produceSource(index);
+        };
         task.stop = [this, index]() {
             Node& current = m_nodes[index];
             if (current.video)
@@ -950,6 +943,37 @@ bool mediafilter_graph::kindEnded(MediaKind kind) const
 {
     const std::vector<size_t>& order =
         kind == MediaKind::Video ? m_videoOrder : m_audioOrder;
+
+    if (m_graphOwner)
+    {
+        bool hasSource = false;
+        for (size_t index : order)
+        {
+            const Node& node = m_nodes[index];
+            if (node.source)
+            {
+                hasSource = true;
+                if (!(node.video && node.video->sourceEnded()))
+                    return false;
+            }
+        }
+        if (!hasSource)
+            return false;
+        for (const RuntimeEdge& edge : m_edges)
+        {
+            if (edge.video && edge.video->size() > 0)
+                return false;
+        }
+        for (const Node& node : m_nodes)
+        {
+            if (node.externalInput && node.externalInput->size() > 0)
+                return false;
+            if (node.externalOutput && node.externalOutput->size() > 0)
+                return false;
+        }
+        return true;
+    }
+
     bool hasSource = false;
 
     for (size_t index : order)
@@ -1065,6 +1089,30 @@ void mediafilter_graph::edgePushOutput(Node& node, const std::vector<VideoPtr>& 
     }
 }
 
+int mediafilter_graph::produceEdgeSource(size_t index)
+{
+    if (index >= m_nodes.size())
+        return MF_ERR_INVALID_ARG;
+
+    Node& node = m_nodes[index];
+    if (!node.source || !node.video)
+        return MF_ERR_UNSUPPORTED;
+    if (!edgeOutputsHaveSpace(node))
+        return MF_ERR_BUSY;
+    if (!sourceDue(index))
+        return MF_ERR_EMPTY;
+
+    node.edgeScratch.clear();
+    const int result = node.video->produceFrame(node.edgeScratch);
+    markSourceProduced(index, m_clock.nowUs());
+    if (result == MF_SUCCESS && !node.edgeScratch.empty())
+        edgePushOutput(node, node.edgeScratch);
+
+    if (node.video->sourceEnded())
+        updateEos();
+    return result;
+}
+
 void mediafilter_graph::edgeDriverLoop(MediaKind kind)
 {
     if (kind != MediaKind::Video)
@@ -1077,8 +1125,16 @@ void mediafilter_graph::edgeDriverLoop(MediaKind kind)
         for (size_t index : order)
         {
             Node& node = m_nodes[index];
-            if (node.source || !node.video)
+            if (!node.video)
                 continue;
+            if (node.source)
+            {
+                if (node.dedicatedWorker)
+                    continue;
+                if (produceEdgeSource(index) == MF_SUCCESS)
+                    progressed = true;
+                continue;
+            }
             if (!edgeOutputsHaveSpace(node))
                 continue;
 
@@ -1126,8 +1182,16 @@ bool mediafilter_graph::edgeInlinePump()
     for (size_t index : m_videoOrder)
     {
         Node& node = m_nodes[index];
-        if (node.source || !node.video)
+        if (!node.video)
             continue;
+        if (node.source)
+        {
+            if (node.dedicatedWorker)
+                continue;
+            if (produceEdgeSource(index) == MF_SUCCESS)
+                progressed = true;
+            continue;
+        }
         if (!edgeOutputsHaveSpace(node))
             continue;
 

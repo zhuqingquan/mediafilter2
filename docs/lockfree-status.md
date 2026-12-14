@@ -30,6 +30,7 @@
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**；per-stage **3.49M vs 1.62M（2.15×）**；
 - 节点直连：push/process/pull **26.4 ns** vs processFrame **5.9 ns（4.51×）**；
 - Graph-owned 简单链：**约 1.4–1.5×**（批次 + 末尾分支 move + 统计默认关闭）；
+- MPMC 基准矩阵：仅 4P1C 略优（10.5 vs 9.4 Mops/s）；2P/4P2C/4P4C mutex 更快；
 - BufferPool acquire/release：**79.4ns → 42.9ns**（单线程 bench）；
 - LatestSlot：单线程 publish+take **11.1ns vs mutex 11.7ns**；1P1C **82.8 vs 43.9 Mops/s**；
 - Graph-owned latest 分支：20 万次 push，a->b 边 dropped **171k**，latest 输出 dropped **24k**；
@@ -49,7 +50,7 @@
 | 项 | 问题 | 优先级 |
 | --- | --- | --- |
 | LatestSlot benchmark | 直播 drop 率/延迟未量化 | P1 |
-| MPMC 默认策略 | 已改 `backend=auto`：单输入 SPSC/Latest，多输入 Mutex；MPMC 显式 | ✅ |
+
 | processFrame 批量 | 每帧函数调用/统计开销 | P2 |
 | 无锁外部库 | CUDA/NVENC/X11/FFmpeg 内部锁不可消除 | 不做 |
 

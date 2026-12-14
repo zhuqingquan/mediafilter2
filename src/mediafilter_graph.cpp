@@ -678,6 +678,11 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
                 backend = policy == QueuePolicy::DropOldest ? QueueBackend::Latest
                                                             : QueueBackend::Spsc;
             }
+            else if (node.inDegree >= 4)
+            {
+                // 4P1C 基准下 MPMC 略优于 mutex；node 输入只有一个消费者。
+                backend = QueueBackend::Mpmc;
+            }
             else
             {
                 backend = QueueBackend::Mutex;

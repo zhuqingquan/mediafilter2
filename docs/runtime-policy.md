@@ -81,8 +81,10 @@
 `queue.backend=auto`：
 
 - 单输入（in-degree <= 1）且非 pool：`spsc`；`drop-oldest` 时用 `latest`；
-- 多上游/池：`mutex`；
-- 这是 benchmark 结论：MPMC 4P4C 高竞争下慢于 mutex，不设为默认。
+- 多上游 2–3：`mutex`；
+- 多上游 >=4：`mpmc`（4P1C 基准下 MPMC 略优于 mutex，node 输入只有一个消费者）；
+- 池：`mutex`（按上述入度规则处理 4+）；
+- MPMC 并非普适默认：2P/4P2C/4P4C 下 mutex 更快。
 
 `queue.backend=latest`：
 

@@ -81,7 +81,16 @@ latency(us): p50=16208 p90=18759 p99=20469 max=130761
 | mpmc_ring | 6.6 |
 
 MPMC 在 4P4C 高竞争下反而慢于 mutex；它的价值是 lock-free/多生产者语义，
-不是无条件吞吐优势。因此默认仍按边使用 SPSC；fan-in 才用 MPMC。
+不是无条件吞吐优势。完整矩阵：
+
+```text
+mutex: 1P2C 14.6, 1P4C 8.6, 2P1C 14.8, 2P2C 11.0, 2P4C 8.5,
+       4P1C 9.4, 4P2C 11.2, 4P4C 10.9 Mops/s
+mpmc:  1P2C 9.1,  1P4C 6.3, 2P1C 13.4, 2P2C 7.5,  2P4C 6.3,
+       4P1C 10.5, 4P2C 8.3,  4P4C 6.7 Mops/s
+```
+
+因此 `auto` 仅对 4+ 上游选择 MPMC，其余多上游仍是 mutex。
 
 ## 4. Graph 队列对比
 

@@ -841,6 +841,24 @@ TEST_CASE(runtime_auto_queue_backend)
     CHECK(fanin.loadFromJson(faninConfig, &error));
     CHECK(fanin.videoFilter("mix")->queueBackend() == QueueBackend::Mutex);
 
+    mediafilter_graph fanin4;
+    const char* fanin4Config = R"({
+        "executor": { "profile": "per-stage" },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" },
+            { "id": "c", "type": "video.passthrough" },
+            { "id": "d", "type": "video.passthrough" },
+            { "id": "mix", "type": "video.passthrough" }
+        ],
+        "edges": [
+            { "from": "a", "to": "mix" }, { "from": "b", "to": "mix" },
+            { "from": "c", "to": "mix" }, { "from": "d", "to": "mix" }
+        ]
+    })";
+    CHECK(fanin4.loadFromJson(fanin4Config, &error));
+    CHECK(fanin4.videoFilter("mix")->queueBackend() == QueueBackend::Mpmc);
+
     mediafilter_graph latest;
     const char* latestConfig = R"({
         "executor": { "profile": "serial" },

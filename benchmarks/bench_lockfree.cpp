@@ -230,8 +230,18 @@ int main()
         "spsc_ring", count, repetitions);
 
     std::printf("\n");
-    benchMultiQueue<mutex_queue<uint64_t>>("mutex+deque", 4, 4, 1000000, repetitions);
-    benchMultiQueue<zMedia::mpmc_ring<uint64_t>>("mpmc_ring", 4, 4, 1000000, repetitions);
+    for (int producers : {1, 2, 4})
+    {
+        for (int consumers : {1, 2, 4})
+        {
+            if (producers == 1 && consumers == 1)
+                continue;
+            benchMultiQueue<mutex_queue<uint64_t>>("mutex+deque", producers, consumers,
+                                                    500000, repetitions);
+            benchMultiQueue<zMedia::mpmc_ring<uint64_t>>("mpmc_ring", producers, consumers,
+                                                         500000, repetitions);
+        }
+    }
 
     return 0;
 }

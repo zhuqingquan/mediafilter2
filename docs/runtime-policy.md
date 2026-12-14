@@ -77,7 +77,8 @@ seek 仍属于 P1。
 
 ## 3. 时钟与源 deadline
 
-`media_clock` 使用 steady_clock 作为时间源，`rate` 控制媒体时间相对墙钟的速率：
+`media_clock` 使用 steady_clock 作为时间源，`rate` 控制媒体时间相对墙钟的速率；
+`nowUs()` 走 seqlock + 整数定点 rate，热路径不加 mutex：
 
 ```text
 mediaNow = base + (wallNow - wallStart) * rate

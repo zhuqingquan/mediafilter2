@@ -18,7 +18,7 @@
 - 多上游 fan-in / 外部多线程 push：使用 **MPMC（Vyukov 序列槽）**，
   只放在确实需要的端口；
 - Buffer pool 改为**固定槽位 + 索引空闲环**，避免指针 ABA；
-- Clock、stats、EOS 状态改为原子/seqlock，控制面仍允许锁；
+- Clock、stats、EOS 状态改为原子/seqlock，控制面仍允许锁（clock 已落地）；
 - 节点不再持有输入/输出队列，队列所有权上移到 Graph 的 Edge/Port。
 
 ### 1.2 不应该做什么

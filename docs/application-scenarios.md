@@ -297,7 +297,7 @@ screen --fanout--> enc -> file/stream
 | 网络背压 | N/A | 缺 | 缺 | N/A | N/A |
 | 零拷贝/帧池 | 有 | 有 | 有 | 有 | 有 |
 | 无锁 RingBuffer（Phase 1/2） | 部分 | 部分 | 部分 | 部分 | 已用于 screen 链 |
-| LatestSlot（drop-oldest 原语） | 设计 | 有原语 | 有原语 | 设计 | 有原语 |
+| LatestSlot（drop-oldest） | 设计 | 已接运行时 | 已接运行时 | 设计 | 已接运行时 |
 | 每角色 CPU/RT | 有 | 有 | 有 | 有 | 有 |
 | GPU 预览 | N/A | 缺 | N/A | 缺 | 部分（D2H） |
 

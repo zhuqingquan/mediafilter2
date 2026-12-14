@@ -28,6 +28,7 @@ enum class QueueBackend
 {
     Mutex = 0,  ///< 默认，兼容任意多生产者/多消费者
     Spsc,       ///< 有界 SPSC RingBuffer；要求配置为单生产者/单消费者
+    Latest,     ///< 单槽最新值（LatestSlot）；覆盖旧帧，用于直播 drop-oldest
 };
 
 /// 输入/输出队列满时的处理策略

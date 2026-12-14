@@ -313,6 +313,53 @@ TEST_CASE(runtime_spsc_multi_input_falls_back_to_mutex)
     CHECK(graph.videoFilter("va")->queueBackend() == QueueBackend::Spsc);
 }
 
+TEST_CASE(mediafilter_latest_backend_drop_oldest)
+{
+    mediafilter<VideoData> filter("latest", 4, 4);
+    filter.setQueuePolicy(QueuePolicy::DropOldest);
+    CHECK(filter.setQueueBackend(QueueBackend::Latest));
+
+    for (int i = 1; i <= 5; ++i)
+    {
+        auto frame = makeVideoFrame();
+        frame->getRawData()->setTimestamp(i);
+        CHECK_EQ(filter.push(frame), int(MF_SUCCESS));
+    }
+
+    CHECK_EQ(filter.inputCount(), size_t(1));
+    CHECK_EQ(filter.stats().droppedFrames, uint64_t(4));
+
+    CHECK_EQ(filter.process(1), size_t(1));
+    VideoData::SPtr output;
+    CHECK(filter.pull(output));
+    CHECK(output != nullptr);
+    if (output)
+        CHECK_EQ(output->getRawData()->timestamp(), int64_t(5));
+    CHECK(filter.idle());
+}
+
+TEST_CASE(runtime_latest_backend_config)
+{
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "mode": "realtime",
+                     "queue": { "capacity": 4, "backend": "latest" } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" },
+            { "id": "c", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
+    })";
+
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.videoFilter("a")->queueBackend() == QueueBackend::Latest);
+    CHECK(graph.videoFilter("b")->queueBackend() == QueueBackend::Latest);
+    CHECK(graph.runtime().queuePolicy == QueuePolicy::DropOldest);
+}
+
 TEST_CASE(media_clock_rate)
 {
     media_clock clock;

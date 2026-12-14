@@ -48,14 +48,22 @@
 | `batch` | 8 | 每节点每次 process 的最大帧数 |
 | `queue.capacity` | 0 | >0 时覆盖所有节点输入/输出容量 |
 | `queue.policy` | `block` | `block` / `drop-oldest` / `drop-newest` |
-| `queue.backend` | `mutex` | `mutex` / `spsc`（单生产者/单消费者实验后端） |
+| `queue.backend` | `mutex` | `mutex` / `spsc` / `latest`（实验后端） |
+
+`queue.backend=latest`：
+
+- 使用 `LatestSlot`（三缓冲）实现 drop-oldest，只保留最新帧；
+- 自动强制 `queue.policy=drop-oldest`；
+- 只允许 serial/inline/per-stage，且节点 in-degree <= 1；
+- 不保证 FIFO/帧数守恒，适合直播/预览；
+- 外部 producer/consumer 仍需各自单线程。
 
 `queue.backend=spsc` 当前限制：
 
 - 只允许 `serial` / `inline` / `per-stage`；
 - 只对 in-degree <= 1 的节点启用，多上游自动退回 mutex；
 - 外部 push/pull 必须各自单生产者/单消费者；
-- 不支持 `drop-oldest`（用 LatestSlot 语义，后续实现）；
+- 不支持 `drop-oldest`（改用 `backend=latest` 的 LatestSlot 语义）；
 - 这是迁移 Phase 1/2 的原型，不是最终 Graph-owned EdgeQueue。
 
 P0 的 `playback.rate` 只改变**调度速度**；PTS 缩放、音频重采样/time-stretch、
@@ -232,4 +240,6 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `runtime_spsc_backend_serial_pipeline`：serial + SPSC；
 - `runtime_spsc_backend_per_stage_pipeline`：per-stage + SPSC；
 - `runtime_spsc_multi_input_falls_back_to_mutex`：多上游退回 mutex；
+- `mediafilter_latest_backend_drop_oldest`：LatestSlot 运行时覆盖语义；
+- `runtime_latest_backend_config`：latest backend 配置与策略；
 - `media_clock_rate`：rate 改变媒体时间速度。

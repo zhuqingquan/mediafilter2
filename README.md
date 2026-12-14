@@ -150,7 +150,7 @@ graph.stop();
   `block/drop-oldest/drop-newest`；
 - **SPSC RingBuffer / EdgeQueue / LatestSlot**：`runtime.queue.backend=spsc`
   可在 serial/inline/per-stage 单输入节点上启用 C++17 无锁队列（实验后端，
-  默认 mutex）；LatestSlot 提供直播 drop-oldest 原语；
+  默认 mutex）；`backend=latest` 用 LatestSlot 实现直播 drop-oldest；
 - **端口**：没有上游的节点是输入端口，没有下游的节点是输出端口，外部只与端口交互；
 - **边语义**：一个节点有多条输出边时帧会广播，除最后一条分支外都会做**深拷贝**，
   避免多个分支共享同一帧被原地修改；多条输入边进入同一节点时按到达顺序入队；

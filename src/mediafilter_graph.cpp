@@ -511,8 +511,10 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
                     runtime.queueBackend = QueueBackend::Mutex;
                 else if (backend == "spsc")
                     runtime.queueBackend = QueueBackend::Spsc;
+                else if (backend == "latest")
+                    runtime.queueBackend = QueueBackend::Latest;
                 else
-                    return fail("runtime.queue.backend 必须是 mutex/spsc");
+                    return fail("runtime.queue.backend 必须是 mutex/spsc/latest");
             }
         }
     }
@@ -521,18 +523,21 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
     if (!runtime.valid(&runtimeError))
         return fail(runtimeError);
 
-    if (runtime.queueBackend == QueueBackend::Spsc
+    if ((runtime.queueBackend == QueueBackend::Spsc
+         || runtime.queueBackend == QueueBackend::Latest)
         && executorConfig.profile != graph_executor::Profile::Serial
         && executorConfig.profile != graph_executor::Profile::Inline
         && executorConfig.profile != graph_executor::Profile::PerStage)
     {
-        return fail("runtime.queue.backend=spsc 不支持 pool profile");
+        return fail("runtime.queue.backend=spsc/latest 不支持 pool profile");
     }
     if (runtime.queueBackend == QueueBackend::Spsc
         && runtime.queuePolicy == QueuePolicy::DropOldest)
     {
         return fail("runtime.queue.backend=spsc 不支持 drop-oldest；请用 mutex 或 latest 语义");
     }
+    if (runtime.queueBackend == QueueBackend::Latest)
+        runtime.queuePolicy = QueuePolicy::DropOldest;
 
     for (Node& node : nodes)
     {
@@ -547,16 +552,24 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
             node.video->setInputCapacity(node.inputCapacity);
             node.video->setOutputCapacity(node.outputCapacity);
             node.video->setQueuePolicy(runtime.queuePolicy);
-            if (runtime.queueBackend == QueueBackend::Spsc && node.inDegree <= 1)
-                (void)node.video->setQueueBackend(QueueBackend::Spsc);
+            if ((runtime.queueBackend == QueueBackend::Spsc
+                 || runtime.queueBackend == QueueBackend::Latest)
+                && node.inDegree <= 1)
+            {
+                (void)node.video->setQueueBackend(runtime.queueBackend);
+            }
         }
         else if (node.audio)
         {
             node.audio->setInputCapacity(node.inputCapacity);
             node.audio->setOutputCapacity(node.outputCapacity);
             node.audio->setQueuePolicy(runtime.queuePolicy);
-            if (runtime.queueBackend == QueueBackend::Spsc && node.inDegree <= 1)
-                (void)node.audio->setQueueBackend(QueueBackend::Spsc);
+            if ((runtime.queueBackend == QueueBackend::Spsc
+                 || runtime.queueBackend == QueueBackend::Latest)
+                && node.inDegree <= 1)
+            {
+                (void)node.audio->setQueueBackend(runtime.queueBackend);
+            }
         }
     }
 

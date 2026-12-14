@@ -410,13 +410,14 @@ include/mediafilter2/lockfree/edge_queue.h
 
 ### Phase 2：Graph EdgeQueue（进行中）
 
-当前完成的是**节点队列 SPSC 后端**，不是最终 Graph-owned EdgeQueue：
+当前完成的是**节点队列 SPSC/Latest 后端**，不是最终 Graph-owned EdgeQueue：
 
 - `runtime.queue.backend=spsc` 可让节点输入/输出队列使用 SPSC；
+- `runtime.queue.backend=latest` 使用 LatestSlot 实现 drop-oldest；
 - 仅 serial/inline/per-stage 且 in-degree<=1；
 - 多上游自动退回 mutex；
 - 外部 push/pull 必须单生产者/单消费者；
-- drop-oldest 不支持。
+- SPSC 不支持 drop-oldest，直播用 latest。
 
 后续仍需把队列所有权上移到 Graph 的 Edge/Port，并增加
 `processFrame`/`emit`，彻底移除节点内部队列。
@@ -496,8 +497,8 @@ Phase 1/2 的实测数据、限制和复现命令见
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**，
   per-stage **3.49M vs 1.62M frames/s（2.15×）**；
 - 默认 mutex 路径在噪声范围内，无回退；
-- 当前只完成节点队列 SPSC 后端，Graph-owned EdgeQueue/LatestSlot/MPMC
-  仍是后续阶段。
+- 当前完成节点队列 SPSC 后端与 LatestSlot 运行时接入；Graph-owned
+  EdgeQueue/MPMC 仍是后续阶段。
 
 ## 13. 参考
 

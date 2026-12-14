@@ -53,6 +53,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -355,6 +356,91 @@ public:
     }
 
     bool isProcessing() const { return m_processing.load(std::memory_order_acquire); }
+
+    /**
+     * @brief Graph-owned 路径：直接处理一帧，输出写入 out，不经过节点内部队列。
+     *
+     *        这是把队列所有权上移到 Graph 的前置 API；调用者负责边队列、
+     *        背压和 EOS。节点本身不再 push/process/pull。
+     */
+    int processFrame(frame_ptr in, frame_list& out)
+    {
+        if (!in)
+            return MF_ERR_INVALID_ARG;
+        if (m_processing.exchange(true, std::memory_order_acq_rel))
+            return MF_ERR_BUSY;
+
+        struct ProcessingGuard
+        {
+            std::atomic<bool>& flag;
+            ~ProcessingGuard() { flag.store(false, std::memory_order_release); }
+        } guard{m_processing};
+
+        m_directOutput = &out;
+        struct DirectGuard
+        {
+            frame_list*& target;
+            ~DirectGuard() { target = nullptr; }
+        } directGuard{m_directOutput};
+
+        output_sink sink(*this);
+        int result = MF_SUCCESS;
+        try
+        {
+            result = onProcess(std::move(in), sink);
+        }
+        catch (...)
+        {
+            result = MF_ERR_UNKNOWN;
+        }
+
+        m_processedFrames.fetch_add(1, std::memory_order_relaxed);
+        if (result != MF_SUCCESS)
+            m_failedFrames.fetch_add(1, std::memory_order_relaxed);
+        return result;
+    }
+
+    /**
+     * @brief Graph-owned 路径：源节点直接产帧到 out，不经过节点输出队列。
+     */
+    int produceFrame(frame_list& out)
+    {
+        if (!isSource())
+            return MF_ERR_UNSUPPORTED;
+        if (m_processing.exchange(true, std::memory_order_acq_rel))
+            return MF_ERR_BUSY;
+
+        struct ProcessingGuard
+        {
+            std::atomic<bool>& flag;
+            ~ProcessingGuard() { flag.store(false, std::memory_order_release); }
+        } guard{m_processing};
+
+        m_directOutput = &out;
+        struct DirectGuard
+        {
+            frame_list*& target;
+            ~DirectGuard() { target = nullptr; }
+        } directGuard{m_directOutput};
+
+        output_sink sink(*this);
+        int result = MF_SUCCESS;
+        try
+        {
+            result = onProduce(sink);
+        }
+        catch (...)
+        {
+            result = MF_ERR_UNKNOWN;
+        }
+
+        m_produceCalls.fetch_add(1, std::memory_order_relaxed);
+        if (result == MF_SUCCESS && out.empty())
+            result = MF_ERR_EMPTY;
+        if (result != MF_SUCCESS && result != MF_ERR_EMPTY)
+            m_failedFrames.fetch_add(1, std::memory_order_relaxed);
+        return result;
+    }
 
     // ======================= 生命周期（由 Graph 调用） =======================
 
@@ -700,10 +786,31 @@ protected:
     public:
         /// 输出一帧。emit 不会阻塞，也不会因为输出队列达到软上限而丢弃。
         /// 传左值时为共享引用（1:N 扇出），传右值时转移所有权（零拷贝）。
-        int emit(frame_ptr frame) { return m_filter.appendOutput(std::move(frame)); }
+        int emit(frame_ptr frame)
+        {
+            if (m_filter.m_directOutput != nullptr)
+            {
+                if (!frame)
+                    return MF_ERR_INVALID_ARG;
+                m_filter.m_directOutput->push_back(std::move(frame));
+                m_filter.m_outputFrames.fetch_add(1, std::memory_order_relaxed);
+                return MF_SUCCESS;
+            }
+            return m_filter.appendOutput(std::move(frame));
+        }
 
-        size_t count() const { return m_filter.outputCount(); }
-        size_t capacity() const { return m_filter.outputCapacity(); }
+        size_t count() const
+        {
+            if (m_filter.m_directOutput != nullptr)
+                return m_filter.m_directOutput->size();
+            return m_filter.outputCount();
+        }
+        size_t capacity() const
+        {
+            if (m_filter.m_directOutput != nullptr)
+                return std::numeric_limits<size_t>::max();
+            return m_filter.outputCapacity();
+        }
         bool full() const { return count() >= capacity(); }
 
     private:
@@ -898,6 +1005,7 @@ private:
     std::atomic<QueuePolicy> m_queuePolicy{QueuePolicy::Block};
 
     std::atomic<bool> m_processing{false};
+    frame_list* m_directOutput = nullptr;
 
     std::atomic<uint64_t> m_inputFrames{0};
     std::atomic<uint64_t> m_rejectedFrames{0};

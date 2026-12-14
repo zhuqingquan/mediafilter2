@@ -300,6 +300,7 @@ screen --fanout--> enc -> file/stream
 | LatestSlot（drop-oldest） | 设计 | 已接运行时 | 已接运行时 | 设计 | 已接运行时 |
 | MPMC fan-in | 设计 | 部分 | 部分 | 部分 | 部分 |
 | 节点级 queue 覆盖 | 部分 | 有 | 有 | 有 | 有 |
+| processFrame 直连 | 有 | 有 | 有 | 有 | 有 |
 | 每角色 CPU/RT | 有 | 有 | 有 | 有 | 有 |
 | GPU 预览 | N/A | 缺 | N/A | 缺 | 部分（D2H） |
 

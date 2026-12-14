@@ -440,6 +440,26 @@ TEST_CASE(runtime_mpmc_multi_input)
     graph.stop();
 }
 
+TEST_CASE(mediafilter_direct_process_and_produce)
+{
+    mediafilter<VideoData> filter("direct");
+    auto frame = makeVideoFrame();
+    std::vector<VideoData::SPtr> output;
+    CHECK_EQ(filter.processFrame(frame, output), int(MF_SUCCESS));
+    CHECK_EQ(output.size(), size_t(1));
+    CHECK_EQ(filter.inputCount(), size_t(0));
+    CHECK_EQ(filter.outputCount(), size_t(0));
+    CHECK_EQ(filter.stats().processedFrames, uint64_t(1));
+    CHECK_EQ(filter.stats().outputFrames, uint64_t(1));
+
+    VideoSourceFilter source("source", 16, 16, 30, 3);
+    std::vector<VideoData::SPtr> produced;
+    CHECK_EQ(source.produceFrame(produced), int(MF_SUCCESS));
+    CHECK_EQ(produced.size(), size_t(1));
+    CHECK_EQ(source.outputCount(), size_t(0));
+    CHECK_EQ(source.stats().produceCalls, uint64_t(1));
+}
+
 TEST_CASE(media_clock_rate)
 {
     media_clock clock;

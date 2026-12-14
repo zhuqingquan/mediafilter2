@@ -111,6 +111,23 @@ MPMC 在 4P4C 高竞争下反而慢于 mutex；它的价值是 lock-free/多生�
 }
 ```
 
+## 4.1 节点直连 API
+
+```bash
+./build-rel/mediafilter2_direct_bench
+```
+
+单节点 1080p 帧句柄，1,000,000 次：
+
+```text
+push/process/pull: 26.4 ns/frame
+processFrame:       5.9 ns/frame
+speedup: 4.51x
+```
+
+这说明节点内部队列本身有约 20ns/帧的开销；Graph-owned 路径应尽量
+使用 processFrame/emit，而不是把帧再放回节点队列。
+
 ## 5. 迁移后默认 mutex 基线
 
 ```bash

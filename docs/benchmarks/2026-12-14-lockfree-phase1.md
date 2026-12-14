@@ -194,12 +194,12 @@ node per-stage:         58.1 fps
 [alloc] pool acquire/release 1080p: 42.9 ns/frame (每类 MPMC 指针空闲环)
 ```
 
-Graph-owned 简单链（batch 后、edgeStats 关闭）：
+Graph-owned 简单链（batch + 末尾分支 move + edgeStats 默认关闭）：
 
 ```text
-node-spsc    5.77M frames/s
-graph-owned  4.79M frames/s
-speedup:      0.83x
+node-spsc    5.2M frames/s
+graph-owned  7.4M frames/s
+speedup:      1.42–1.48x
 ```
 
 ## 5. 迁移后默认 mutex 基线

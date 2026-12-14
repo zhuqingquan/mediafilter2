@@ -1229,13 +1229,13 @@ bool mediafilter_graph::edgePopInput(Node& node, VideoPtr& out)
     return got;
 }
 
-void mediafilter_graph::edgePushOutput(Node& node, const std::vector<VideoPtr>& frames)
+void mediafilter_graph::edgePushOutput(Node& node, std::vector<VideoPtr>& frames)
 {
     const size_t outCount = node.outEdges.size();
     const bool external = node.downstream.empty();
     const size_t destinations = outCount + (external ? 1 : 0);
 
-    for (const VideoPtr& frame : frames)
+    for (VideoPtr& frame : frames)
     {
         if (!frame)
             continue;
@@ -1243,7 +1243,9 @@ void mediafilter_graph::edgePushOutput(Node& node, const std::vector<VideoPtr>& 
         for (size_t i = 0; i < destinations; ++i)
         {
             VideoPtr payload;
-            if (m_runtime.shareFanout || destinations == 1 || i + 1 == destinations)
+            if (i + 1 == destinations)
+                payload = std::move(frame);
+            else if (m_runtime.shareFanout)
                 payload = frame;
             else
                 payload = cloneVideoFrame(frame);
@@ -1251,7 +1253,7 @@ void mediafilter_graph::edgePushOutput(Node& node, const std::vector<VideoPtr>& 
                 continue;
 
             VideoItem item;
-            item.frame = payload;
+            item.frame = std::move(payload);
             item.enqueueUs = m_runtime.edgeStats ? edgeNowUs() : 0;
 
             if (i < outCount)
@@ -1279,13 +1281,10 @@ void mediafilter_graph::edgePushOutput(Node& node, const std::vector<VideoPtr>& 
             }
             else
             {
-                VideoItem externalItem;
-                externalItem.frame = payload;
-                externalItem.enqueueUs = item.enqueueUs;
                 if (node.externalOutputLatest)
-                    (void)node.externalOutputLatest->publish(std::move(externalItem));
+                    (void)node.externalOutputLatest->publish(std::move(item));
                 else if (node.externalOutput)
-                    (void)node.externalOutput->try_push(std::move(externalItem));
+                    (void)node.externalOutput->try_push(std::move(item));
             }
         }
     }
@@ -1323,20 +1322,22 @@ bool mediafilter_graph::edgePopInputAudio(Node& node, AudioPtr& out)
     return got;
 }
 
-void mediafilter_graph::edgePushOutputAudio(Node& node, const std::vector<AudioPtr>& frames)
+void mediafilter_graph::edgePushOutputAudio(Node& node, std::vector<AudioPtr>& frames)
 {
     const size_t outCount = node.outEdges.size();
     const bool external = node.downstream.empty();
     const size_t destinations = outCount + (external ? 1 : 0);
 
-    for (const AudioPtr& frame : frames)
+    for (AudioPtr& frame : frames)
     {
         if (!frame)
             continue;
         for (size_t i = 0; i < destinations; ++i)
         {
             AudioPtr payload;
-            if (m_runtime.shareFanout || destinations == 1 || i + 1 == destinations)
+            if (i + 1 == destinations)
+                payload = std::move(frame);
+            else if (m_runtime.shareFanout)
                 payload = frame;
             else
                 payload = cloneAudioFrame(frame);
@@ -1344,7 +1345,7 @@ void mediafilter_graph::edgePushOutputAudio(Node& node, const std::vector<AudioP
                 continue;
 
             AudioItem item;
-            item.frame = payload;
+            item.frame = std::move(payload);
             item.enqueueUs = m_runtime.edgeStats ? edgeNowUs() : 0;
 
             if (i < outCount)
@@ -1372,13 +1373,10 @@ void mediafilter_graph::edgePushOutputAudio(Node& node, const std::vector<AudioP
             }
             else
             {
-                AudioItem externalItem;
-                externalItem.frame = payload;
-                externalItem.enqueueUs = item.enqueueUs;
                 if (node.externalOutputAudioLatest)
-                    (void)node.externalOutputAudioLatest->publish(std::move(externalItem));
+                    (void)node.externalOutputAudioLatest->publish(std::move(item));
                 else if (node.externalOutputAudio)
-                    (void)node.externalOutputAudio->try_push(std::move(externalItem));
+                    (void)node.externalOutputAudio->try_push(std::move(item));
             }
         }
     }

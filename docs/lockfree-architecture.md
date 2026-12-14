@@ -427,7 +427,7 @@ include/mediafilter2/lockfree/edge_queue.h
 
 Graph-owned 路径已扩展到 audio（source/gain/passthrough、A/V 源、EOS）、
 边级策略/统计与 fanout clone/shareFanout；per-stage screen 已修复 source
-pacing，当前 58fps 与 node 路径持平。仍有简单链约 0.83× 和外部端口统计可优化。
+pacing，当前 58fps 与 node 路径持平。Graph-owned 简单链优化到 1.42–1.48×（batch、末尾分支 move、统计默认关闭）。
 
 ### Phase 3：节点去队列锁
 

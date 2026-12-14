@@ -29,9 +29,9 @@
 - SPSC vs mutex 1P1C：uint64 **330.8 vs 13.4 Mops/s**；shared_ptr **28.6 vs 9.6 Mops/s**；
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**；per-stage **3.49M vs 1.62M（2.15×）**；
 - 节点直连：push/process/pull **26.4 ns** vs processFrame **5.9 ns（4.51×）**；
-- Graph-owned 简单链：**0.83×**（batch 后；结构收益为主）；
+- Graph-owned 简单链：**1.42–1.48×**（批次 + 末尾分支 move + 统计默认关闭）；
 - BufferPool acquire/release：**79.4ns → 42.9ns**（单线程 bench）；
-- Graph-owned 1→2 fanout：node-spsc 约 **2.5k–2.8k source-frames/s**（fanout 深拷贝 **0.077ms/帧** 是主要成本，不是队列锁），Graph-owned + `shareFanout` **2.5M–3.7M**；
+- Graph-owned 1→2 fanout：node-spsc 约 **2.5k–2.8k source-frames/s**（fanout 深拷贝 **0.077ms/帧** 是主要成本，不是队列锁），Graph-owned + `shareFanout` **5.1M–5.2M**；
 - MPMC 4P4C：mutex **10.0 Mops/s** vs mpmc **6.6 Mops/s**（高竞争下 MPMC 不占优）；
 - Graph-owned screen source：修复 source pacing（用 produce 开始时间而非结束时间）后，
   per-stage screen **57.8–58.2 fps**，与 node per-stage **58.1 fps** 持平。
@@ -40,7 +40,6 @@
 
 | 项 | 目标 |
 | --- | --- |
-| Graph-owned 简单链 | 当前约 0.83×，减少每帧边检查/TimedItem 开销 |
 | LatestSlot benchmark | 直播 drop 率/延迟量化 |
 
 ## 4. 待优化

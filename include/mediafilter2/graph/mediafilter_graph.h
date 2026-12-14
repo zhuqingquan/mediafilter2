@@ -314,9 +314,9 @@ private:
     bool edgeOutputsHaveSpace(const Node& node) const;
     int produceEdgeSource(size_t index);
     bool edgePopInput(Node& node, VideoPtr& out);
-    void edgePushOutput(Node& node, const std::vector<VideoPtr>& frames);
+    void edgePushOutput(Node& node, std::vector<VideoPtr>& frames);
     bool edgePopInputAudio(Node& node, AudioPtr& out);
-    void edgePushOutputAudio(Node& node, const std::vector<AudioPtr>& frames);
+    void edgePushOutputAudio(Node& node, std::vector<AudioPtr>& frames);
     size_t processNode(size_t index);
     bool transferNode(size_t index);
 

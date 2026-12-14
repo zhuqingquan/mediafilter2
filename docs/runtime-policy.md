@@ -48,7 +48,7 @@
 | `batch` | 8 | 每节点每次 process 的最大帧数 |
 | `queue.capacity` | 0 | >0 时覆盖所有节点输入/输出容量 |
 | `queue.policy` | `block` | `block` / `drop-oldest` / `drop-newest` |
-| `queue.backend` | `mutex` | `mutex` / `spsc` / `latest` / `mpmc`（实验后端） |
+| `queue.backend` | `auto` | `auto` / `mutex` / `spsc` / `latest` / `mpmc` |
 | `queue.owner` | `node` | `node` / `graph`（Graph-owned EdgeQueue） |
 | `queue.shareFanout` | false | Graph-owned fanout 零拷贝共享；默认 clone 分支 |
 | `queue.edgeStats` | false | 边级延迟直方图；关闭时只保留基础计数（Graph-owned） |
@@ -77,6 +77,12 @@
 优先级：`节点 queue.*` > `runtime.queue.*` > 节点顶层
 `inputCapacity/outputCapacity`。`queue.capacity` 同时覆盖输入/输出容量；
 没有 `queue.capacity` 时保留节点独立的 `inputCapacity/outputCapacity`。
+
+`queue.backend=auto`：
+
+- 单输入（in-degree <= 1）且非 pool：`spsc`；`drop-oldest` 时用 `latest`；
+- 多上游/池：`mutex`；
+- 这是 benchmark 结论：MPMC 4P4C 高竞争下慢于 mutex，不设为默认。
 
 `queue.backend=latest`：
 
@@ -286,6 +292,7 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `runtime_graph_owned_latest_branch`：fanout 分支独立 latest；
 - `runtime_graph_owned_fanout_clones_branches`：fanout 默认 clone 隔离；
 - `runtime_graph_owned_audio_source` / `runtime_graph_owned_av_sources`：音频/A-V；
-- `runtime_graph_owned_edge_statistics`：边级 pushed/popped/dropped/latency；
+- `runtime_graph_owned_edge_statistics`：内部/外部边 pushed/popped/dropped/latency；
+- `runtime_auto_queue_backend`：默认 auto 选择；
 - `runtime_graph_owned_rejects_source`：第一版 source 拒绝；
 - `media_clock_rate`：rate 改变媒体时间速度。

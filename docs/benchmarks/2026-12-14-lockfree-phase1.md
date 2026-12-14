@@ -202,6 +202,25 @@ graph-owned  7.4M frames/s
 speedup:      1.42–1.48x
 ```
 
+## 4.5 LatestSlot 运行时 benchmark
+
+```bash
+./build-rel/mediafilter2_latest_bench 5000000 200000
+```
+
+```text
+single-thread publish+take: latest_slot=11.1 ns  mutex=11.7 ns
+1P1C: latest_slot 82.77 Mops/s (taken=95617, dropped=4904383)
+      mutex       43.92 Mops/s (taken=146570, dropped=4853430)
+Graph-owned latest branch: 200000 pushes, 6.9M pushes/s
+  a -> b: pushed=195912 popped=24489 dropped=171423
+  <external> -> a: pushed=200000 popped=195912
+  b -> <external>: pushed=24489 dropped=24488
+```
+
+LatestSlot 单线程与 mutex 接近；1P1C 下覆盖语义更快，但 drop 量取决于消费速度；
+Graph latest 分支能明确观测边级 dropped。
+
 ## 5. 迁移后默认 mutex 基线
 
 ```bash

@@ -644,7 +644,7 @@ TEST_CASE(runtime_graph_owned_edge_statistics)
     graph.stop();
 
     const auto edges = graph.edgeStatistics();
-    CHECK_EQ(edges.size(), size_t(2));
+    CHECK_EQ(edges.size(), size_t(4));
     for (const auto& edge : edges)
     {
         CHECK_EQ(edge.pushed, uint64_t(100));
@@ -811,6 +811,48 @@ TEST_CASE(runtime_graph_owned_multi_input)
             std::this_thread::yield();
     }
     graph.stop();
+}
+
+TEST_CASE(runtime_auto_queue_backend)
+{
+    mediafilter_graph chain;
+    std::string error;
+    const char* chainConfig = R"({
+        "executor": { "profile": "serial" },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "b" } ]
+    })";
+    CHECK(chain.loadFromJson(chainConfig, &error));
+    CHECK(chain.videoFilter("a")->queueBackend() == QueueBackend::Spsc);
+
+    mediafilter_graph fanin;
+    const char* faninConfig = R"({
+        "executor": { "profile": "per-stage" },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" },
+            { "id": "mix", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "mix" }, { "from": "b", "to": "mix" } ]
+    })";
+    CHECK(fanin.loadFromJson(faninConfig, &error));
+    CHECK(fanin.videoFilter("mix")->queueBackend() == QueueBackend::Mutex);
+
+    mediafilter_graph latest;
+    const char* latestConfig = R"({
+        "executor": { "profile": "serial" },
+        "runtime": { "queue": { "policy": "drop-oldest" } },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "a", "to": "b" } ]
+    })";
+    CHECK(latest.loadFromJson(latestConfig, &error));
+    CHECK(latest.videoFilter("a")->queueBackend() == QueueBackend::Latest);
 }
 
 TEST_CASE(media_clock_rate)

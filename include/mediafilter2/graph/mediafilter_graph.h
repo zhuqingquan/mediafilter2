@@ -226,6 +226,8 @@ private:
         int64_t enqueueUs = 0;
     };
 
+    struct EdgeCounters;
+
     struct Node
     {
         std::string id;
@@ -265,6 +267,8 @@ private:
         std::unique_ptr<spsc_ring<AudioItem>> externalOutputAudio;
         std::unique_ptr<latest_slot<AudioItem>> externalInputAudioLatest;
         std::unique_ptr<latest_slot<AudioItem>> externalOutputAudioLatest;
+        std::shared_ptr<EdgeCounters> externalInputStats;
+        std::shared_ptr<EdgeCounters> externalOutputStats;
         std::vector<VideoPtr> edgeScratch;  ///< Graph-owned 路径复用输出缓冲
         std::vector<AudioPtr> edgeScratchAudio;
     };

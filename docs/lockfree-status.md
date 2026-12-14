@@ -20,7 +20,7 @@
 | Graph-owned 边级策略 | ✅ | 下游节点 block/latest/drop-newest 独立生效 |
 | fanout 隔离 | ✅ | 默认 clone 分支；`queue.shareFanout` 只读零拷贝 opt-in |
 | Graph-owned audio | ✅ | audio source/gain/passthrough 边队列、A/V 源、EOS |
-| 边级统计 | ✅ | pushed/popped/dropped/backpressure；`edgeStats` 开启延迟直方图 |
+| 边级统计 | ✅ | 内部边 + external input/output；基础计数常开，`edgeStats` 开启延迟直方图 |
 | BufferPool 空闲环 | ✅ | 每类 MPMC 指针环，release 无池锁，统计原子化 |
 | per-stage 修复 | ✅ | 输出满时仍 transfer；wake generation 消除 lost wakeup |
 
@@ -31,6 +31,8 @@
 - 节点直连：push/process/pull **26.4 ns** vs processFrame **5.9 ns（4.51×）**；
 - Graph-owned 简单链：**1.42–1.48×**（批次 + 末尾分支 move + 统计默认关闭）；
 - BufferPool acquire/release：**79.4ns → 42.9ns**（单线程 bench）；
+- LatestSlot：单线程 publish+take **11.1ns vs mutex 11.7ns**；1P1C **82.8 vs 43.9 Mops/s**；
+- Graph-owned latest 分支：20 万次 push，a->b 边 dropped **171k**，latest 输出 dropped **24k**；
 - Graph-owned 1→2 fanout：node-spsc 约 **2.5k–2.8k source-frames/s**（fanout 深拷贝 **0.077ms/帧** 是主要成本，不是队列锁），Graph-owned + `shareFanout` **5.1M–5.2M**；
 - MPMC 4P4C：mutex **10.0 Mops/s** vs mpmc **6.6 Mops/s**（高竞争下 MPMC 不占优）；
 - Graph-owned screen source：修复 source pacing（用 produce 开始时间而非结束时间）后，
@@ -40,20 +42,21 @@
 
 | 项 | 目标 |
 | --- | --- |
-| LatestSlot benchmark | 直播 drop 率/延迟量化 |
+
 
 ## 4. 待优化
 
 | 项 | 问题 | 优先级 |
 | --- | --- | --- |
 | LatestSlot benchmark | 直播 drop 率/延迟未量化 | P1 |
-| MPMC 默认策略 | 高竞争下慢于 mutex，不能全局默认 | P1 |
+| MPMC 默认策略 | 已改 `backend=auto`：单输入 SPSC/Latest，多输入 Mutex；MPMC 显式 | ✅ |
 | processFrame 批量 | 每帧函数调用/统计开销 | P2 |
 | 无锁外部库 | CUDA/NVENC/X11/FFmpeg 内部锁不可消除 | 不做 |
 
 ## 5. 当前限制
 
 - Graph-owned 第一版：`serial/inline/per-stage`、video/audio、source、external push/pull、fanout、multi-input、EOS；
+- 默认 `queue.backend=auto`：单输入 SPSC（drop-oldest 用 latest），多输入 Mutex；MPMC 仅显式；
 - 默认 `queue.owner=node`，Graph-owned 为 opt-in；
 - MPMC/Latest/SPSC 都是显式后端；
 - 外部 producer/consumer 需单线程（SPSC/Latest）；

@@ -67,7 +67,7 @@ struct RuntimePolicy
     QueuePolicy queuePolicy = QueuePolicy::Block;
 
     /// 队列后端：mutex（兼容）或 spsc（单生产者/单消费者）
-    QueueBackend queueBackend = QueueBackend::Mutex;
+    QueueBackend queueBackend = QueueBackend::Auto;
 
     /// 队列所有权：Node（当前兼容）或 Graph（EdgeQueue）
     QueueOwner queueOwner = QueueOwner::Node;

@@ -306,7 +306,7 @@ screen --fanout--> enc -> file/stream
 | Graph-owned per-stage | 设计 | 设计 | 设计 | 设计 | 有（性能持平） |
 | Graph-owned 边级策略 | 设计 | 有 | 有 | 设计 | 有 |
 | Graph-owned audio | 设计 | 有 | 有 | 设计 | 有 |
-| 边级统计 | 设计 | 有 | 有 | 设计 | 有 |
+| 边级统计 | 设计 | 有（含 external） | 有（含 external） | 设计 | 有（含 external） |
 | 每角色 CPU/RT | 有 | 有 | 有 | 有 | 有 |
 | GPU 预览 | N/A | 缺 | N/A | 缺 | 部分（D2H） |
 

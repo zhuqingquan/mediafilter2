@@ -387,7 +387,9 @@ profile 中同一 stage 可能由不同 worker 线程执行：
 已实现：
 
 - `include/mediafilter2/lockfree/spsc_ring.h`：C++17 有界 SPSC；
-- `tests/test_lockfree.cpp`：FIFO/容量/wrap/move-only/1P1C 100 万帧压力；
+- `include/mediafilter2/lockfree/edge_queue.h`：SPSC + block/drop-newest；
+- `include/mediafilter2/lockfree/latest_slot.h`：三缓冲最新值信箱（drop-oldest 语义）；
+- `tests/test_lockfree.cpp`：FIFO/容量/wrap/move-only/EdgeQueue/LatestSlot/1P1C 压力；
 - `benchmarks/bench_lockfree.cpp`：对 mutex+deque 的 1P1C 微基准。
 
 ### Phase 2：Graph EdgeQueue（进行中）

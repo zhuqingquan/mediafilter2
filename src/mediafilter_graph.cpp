@@ -615,9 +615,10 @@ bool mediafilter_graph::build(const json::JsonValue& root, std::string* error)
     if (runtime.queueOwner == QueueOwner::Graph)
     {
         if (executorConfig.profile != graph_executor::Profile::Serial
-            && executorConfig.profile != graph_executor::Profile::Inline)
+            && executorConfig.profile != graph_executor::Profile::Inline
+            && executorConfig.profile != graph_executor::Profile::PerStage)
         {
-            return fail("runtime.queue.owner=graph 第一版只支持 serial/inline");
+            return fail("runtime.queue.owner=graph 目前只支持 serial/inline/per-stage");
         }
         if (!audioOrder.empty())
             return fail("runtime.queue.owner=graph 第一版只支持 video 图");
@@ -1106,7 +1107,10 @@ int mediafilter_graph::produceEdgeSource(size_t index)
     const int result = node.video->produceFrame(node.edgeScratch);
     markSourceProduced(index, m_clock.nowUs());
     if (result == MF_SUCCESS && !node.edgeScratch.empty())
+    {
         edgePushOutput(node, node.edgeScratch);
+        m_executor.wake();
+    }
 
     if (node.video->sourceEnded())
         updateEos();
@@ -1377,6 +1381,12 @@ bool mediafilter_graph::stageReady(size_t index) const
         return false;
 
     const Node& node = m_nodes[index];
+    if (m_graphOwner)
+    {
+        if (node.source)
+            return sourceDue(index) && edgeOutputsHaveSpace(node);
+        return edgeOutputsHaveSpace(node) && inputCount(node) > 0;
+    }
     if (node.source)
     {
         // 即使输出队列已满，也要允许 stageStep 先尝试把已有输出搬给下游
@@ -1398,6 +1408,27 @@ bool mediafilter_graph::stageStep(size_t index)
         return false;
 
     Node& node = m_nodes[index];
+
+    if (m_graphOwner)
+    {
+        if (node.source)
+            return produceEdgeSource(index) == MF_SUCCESS;
+        if (!node.video || !edgeOutputsHaveSpace(node))
+            return false;
+
+        VideoPtr input;
+        if (!edgePopInput(node, input))
+            return false;
+
+        node.edgeScratch.clear();
+        const int result = node.video->processFrame(std::move(input), node.edgeScratch);
+        if (result == MF_SUCCESS)
+        {
+            edgePushOutput(node, node.edgeScratch);
+            m_executor.wake();
+        }
+        return result == MF_SUCCESS;
+    }
 
     if (node.source)
     {

@@ -411,7 +411,7 @@ include/mediafilter2/lockfree/edge_queue.h
 ### Phase 2：Graph EdgeQueue（进行中）
 
 `processFrame/emit` 直连 API 已完成；Graph-owned EdgeQueue 第一版已接管
-`serial/inline + video + source/外部 push/pull + EOS` 的调度。
+`serial/inline/per-stage + video + source/外部 push/pull + fanout + EOS` 的调度。
 
 当前完成的是**节点队列 SPSC/Latest 后端**，不是最终 Graph-owned EdgeQueue：
 
@@ -425,8 +425,8 @@ include/mediafilter2/lockfree/edge_queue.h
 - 外部 push/pull 必须单生产者/单消费者（SPSC/Latest）；
 - SPSC 不支持 drop-oldest，直播用 latest。
 
-后续仍需把 Graph-owned 路径扩展到 per-stage/audio，并补边级策略/统计；
-source 和 EOS 已支持。
+后续仍需把 Graph-owned 路径扩展到 audio、补边级策略/统计，并优化
+Graph-owned per-stage 性能（screen 链目前 36fps vs node 58fps）。
 
 ### Phase 3：节点去队列锁
 

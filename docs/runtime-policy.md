@@ -55,7 +55,7 @@
 
 - 每条边一个 SPSC EdgeQueue；
 - Graph 直接调用节点的 `processFrame/produceFrame`，不经过节点内部队列；
-- 第一版支持：`serial/inline`、video、source、外部 push/pull、fanout、multi-input、EOS；
+- 第一版支持：`serial/inline/per-stage`、video、source、外部 push/pull、fanout、multi-input、EOS；
 - 只支持 `block`；source/per-stage/audio 后续扩展；
 - 外部 producer/consumer 必须各自单线程。
 
@@ -277,5 +277,6 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 - `runtime_graph_owned_edge_pipeline`：Graph-owned 外部单链路；
 - `runtime_graph_owned_fanout`：Graph-owned 1→2 fanout；
 - `runtime_graph_owned_multi_input`：Graph-owned 多上游；
+- `runtime_graph_owned_per_stage_source`：Graph-owned per-stage source；
 - `runtime_graph_owned_rejects_source`：第一版 source 拒绝；
 - `media_clock_rate`：rate 改变媒体时间速度。

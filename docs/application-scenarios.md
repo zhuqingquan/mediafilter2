@@ -303,6 +303,7 @@ screen --fanout--> enc -> file/stream
 | processFrame 直连 | 有 | 有 | 有 | 有 | 有 |
 | Graph-owned EdgeQueue（第一版） | 部分 | 部分 | 部分 | 部分 | 部分 |
 | Graph-owned source/EOS | 设计 | 有 | 有 | 设计 | 有 |
+| Graph-owned per-stage | 设计 | 设计 | 设计 | 设计 | 有（性能待优化） |
 | 每角色 CPU/RT | 有 | 有 | 有 | 有 | 有 |
 | GPU 预览 | N/A | 缺 | N/A | 缺 | 部分（D2H） |
 

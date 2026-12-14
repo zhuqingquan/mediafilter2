@@ -530,6 +530,36 @@ TEST_CASE(runtime_graph_owned_source_eos)
     graph.stop();
 }
 
+TEST_CASE(runtime_graph_owned_per_stage_source)
+{
+    const char* config = R"({
+        "executor": { "profile": "per-stage" },
+        "runtime": { "mode": "throughput", "queue": { "owner": "graph" } },
+        "nodes": [
+            { "id": "src", "type": "video.source",
+              "params": { "width": 16, "height": 16, "fps": 1000, "frames": 10 } },
+            { "id": "out", "type": "video.passthrough" }
+        ],
+        "edges": [ { "from": "src", "to": "out" } ]
+    })";
+    mediafilter_graph graph;
+    std::string error;
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.start());
+
+    std::vector<VideoData::SPtr> frames;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (frames.size() < 10 && std::chrono::steady_clock::now() < deadline)
+    {
+        graph.pullVideo("out", frames, 16);
+        if (frames.size() < 10)
+            std::this_thread::yield();
+    }
+    CHECK_EQ(frames.size(), size_t(10));
+    CHECK(graph.waitForEos(2000));
+    graph.stop();
+}
+
 TEST_CASE(runtime_graph_owned_fanout)
 {
     const char* config = R"({

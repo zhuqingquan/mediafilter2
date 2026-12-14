@@ -1104,8 +1104,11 @@ int mediafilter_graph::produceEdgeSource(size_t index)
         return MF_ERR_EMPTY;
 
     node.edgeScratch.clear();
+    const int64_t produceStartUs = m_clock.nowUs();
     const int result = node.video->produceFrame(node.edgeScratch);
-    markSourceProduced(index, m_clock.nowUs());
+    // 与节点队列路径一致：以 produce 开始时间作为源节拍基准，
+    // 阻塞采集的时间不能被叠加到帧间隔上。
+    markSourceProduced(index, produceStartUs);
     if (result == MF_SUCCESS && !node.edgeScratch.empty())
     {
         edgePushOutput(node, node.edgeScratch);

@@ -16,6 +16,7 @@
 | Clock seqlock | ✅ | nowUs 无 mutex，整数定点 rate |
 | Graph-owned EdgeQueue 第一版 | ✅ | serial/inline/per-stage、video、source、external push/pull、fanout、multi-input、EOS |
 | Graph-owned source/EOS | ✅ | video.source 与 screen source 可直接产帧到边队列；源结束+边排空后 EOS |
+| Graph-owned per-stage | ✅ | screen 链 58fps，与 node per-stage 持平 |
 | per-stage 修复 | ✅ | 输出满时仍 transfer；wake generation 消除 lost wakeup |
 
 ## 2. Benchmark 摘要
@@ -26,10 +27,8 @@
 - Graph-owned 简单链：**0.94×**（没有性能优势，结构收益为主）；
 - Graph-owned 1→2 fanout：node-spsc 约 **2.8k source-frames/s**（异常低，待查），Graph-owned **3.67M**；
 - MPMC 4P4C：mutex **10.0 Mops/s** vs mpmc **6.6 Mops/s**（高竞争下 MPMC 不占优）；
-- Graph-owned screen source：serial **36.5 fps**，per-stage **37 fps**；node per-stage
-  约 **58 fps**。per-stage 功能已通，但仍有约 1.6× 差距；补了直接写边队列后的
-  wake，但差距未消失，需要继续定位；
-  下一步优先做 Graph-owned per-stage 性能分析。
+- Graph-owned screen source：修复 source pacing（用 produce 开始时间而非结束时间）后，
+  per-stage screen **57.8–58.2 fps**，与 node per-stage **58.1 fps** 持平。
 
 ## 3. 进行中
 
@@ -38,13 +37,13 @@
 | Graph-owned audio | 音频 EdgeQueue/A-V 边界 |
 | 边级策略 | fanout 分支独立 block/latest/drop |
 | 边级统计 | dropped/backpressure/latency |
-| Graph-owned per-stage 性能 | source 链 36fps vs node 58fps，需要定位 |
+
 
 ## 4. 待优化
 
 | 项 | 问题 | 优先级 |
 | --- | --- | --- |
-| Graph-owned per-stage 性能 | screen 链 Graph-owned 36fps vs node 58fps（功能已通） | P0 |
+
 | Graph-owned audio | 音频边队列、A/V 边界 | P0 |
 | BufferPool | 全局 mutex、ABA、每帧 acquire/release | P1 |
 | LatestSlot benchmark | 直播 drop 率/延迟未量化 | P1 |

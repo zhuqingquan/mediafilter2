@@ -157,6 +157,32 @@ node-spsc fanout 在本 benchmark 中出现异常低吞吐（约 0.36ms/帧）�
 Graph-owned 每边独立队列的表现明显更符合预期。该数字不能直接当作
 通用加速比，但验证了边级队列的价值。
 
+## 4.3 Graph-owned per-stage screen 回归
+
+```bash
+DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300     xcomposite per-stage node spsc
+DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300     xcomposite per-stage graph mutex
+```
+
+结果：
+
+```text
+node per-stage:   55.4 fps
+graph per-stage:  55.0 fps
+serial graph:     54.9 fps
+```
+
+screen+display 演示（60 帧）：
+
+```text
+graph-owned per-stage: 57.8–58.2 fps
+node per-stage:         58.1 fps
+```
+
+修复点：Graph-owned source 之前用 produce **结束时间**调用
+`markSourceProduced`，screen 阻塞采集 ~15ms 又被加 16.6ms 帧间隔，导致约
+37fps；改为 produce 开始时间后恢复 58fps。
+
 ## 5. 迁移后默认 mutex 基线
 
 ```bash

@@ -67,5 +67,6 @@ node-owned 路径（queue.owner=node，pool 默认）
 
 - [lockfree-architecture.md](lockfree-architecture.md)
 - [lockfree-design-review.md](lockfree-design-review.md)
+- [lockfree-retrospective.md](lockfree-retrospective.md)
 - [runtime-policy.md](runtime-policy.md)
 - [benchmarks/2026-12-14-lockfree-phase1.md](benchmarks/2026-12-14-lockfree-phase1.md)

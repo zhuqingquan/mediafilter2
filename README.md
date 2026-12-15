@@ -371,6 +371,7 @@ mediafilter2/
 │   ├── lockfree-architecture.md # ★ 无锁数据面/RingBuffer 设计
 │   ├── lockfree-status.md       # ★ 无锁优化已完成/待优化状态
 │   ├── lockfree-design-review.md # ★ 无锁实现复审：复杂度/过度设计判断
+│   ├── lockfree-retrospective.md # ★ 无锁改造复盘：尝试/测试/最终取舍
 │   ├── benchmarks/              # ★ benchmark 记录与前后对比
 │   ├── architecture-review.md   # ★ 架构评审与路线图
 │   ├── buffer-design.md         # ★ 内存/缓冲/零拷贝设计
@@ -483,7 +484,8 @@ XComposite 消除了采集侧的 CPU 像素拷贝，但 GPU 合成所有窗口�
 [docs/application-scenarios.md](docs/application-scenarios.md)；无锁数据面设计见
 [docs/lockfree-architecture.md](docs/lockfree-architecture.md)；优化状态见
 [docs/lockfree-status.md](docs/lockfree-status.md)；复杂度复审见
-[docs/lockfree-design-review.md](docs/lockfree-design-review.md)；完整的架构评审见
+[docs/lockfree-design-review.md](docs/lockfree-design-review.md)；改造复盘见
+[docs/lockfree-retrospective.md](docs/lockfree-retrospective.md)；完整的架构评审见
 [docs/architecture-review.md](docs/architecture-review.md)，包括：
 
 - 与 GStreamer / WebRTC / libobs / MediaPipe / FFmpeg / DeepStream / PipeWire 的对照；

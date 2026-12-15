@@ -43,6 +43,8 @@ namespace zMedia
 #define FOURCC_H265 mmioFOURCC('H', '2', '6', '5')
 #define FOURCC_HEVC FOURCC_H265
 #define FOURCC_AV1  mmioFOURCC('A', 'V', '1', ' ')
+#define FOURCC_MPEG4 mmioFOURCC('M', 'P', '4', 'V')
+#define FOURCC_MJPG  mmioFOURCC('M', 'J', 'P', 'G')
 
 // 音频编码格式
 #define FOURCC_AAC  mmioFOURCC('A', 'A', 'C', ' ')

@@ -46,6 +46,13 @@ set(MEDIAFILTER2_SOURCES
     src/async_video_source_filter.cpp
     src/filter_registry.cpp
     src/json.cpp
+    src/mp4_demuxer.cpp
+    src/media_splitter.cpp
+    src/demux_common.cpp
+    src/demux_codec_config.cpp
+    src/demux_file.cpp
+    src/avi_demuxer.cpp
+    src/media_demuxer.cpp
     src/clock.cpp
     src/runtime_policy.cpp
     src/executor.cpp
@@ -121,6 +128,13 @@ if(MEDIAFILTER2_BUILD_EXAMPLES)
     add_executable(mediafilter2_graph_demo examples/graph_demo.cpp)
     target_link_libraries(mediafilter2_graph_demo PRIVATE mediafilter2)
 
+    add_executable(mediafilter2_demux examples/media_demux_demo.cpp)
+    target_link_libraries(mediafilter2_demux PRIVATE mediafilter2)
+
+    # 兼容旧命令名；两个目标都自动识别 MP4/MOV/AVI。
+    add_executable(mediafilter2_mp4_demux examples/media_demux_demo.cpp)
+    target_link_libraries(mediafilter2_mp4_demux PRIVATE mediafilter2)
+
     if(CUDAToolkit_FOUND AND X11_FOUND AND X11_Xext_FOUND)
         add_executable(mediafilter2_screen_nvenc_demo examples/screen_nvenc_demo.cpp)
         target_link_libraries(mediafilter2_screen_nvenc_demo PRIVATE mediafilter2)
@@ -140,6 +154,8 @@ if(MEDIAFILTER2_BUILD_EXAMPLES)
     if(NOT MSVC)
         target_compile_options(mediafilter2_demo PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_graph_demo PRIVATE -Wall -Wextra)
+        target_compile_options(mediafilter2_demux PRIVATE -Wall -Wextra)
+        target_compile_options(mediafilter2_mp4_demux PRIVATE -Wall -Wextra)
     endif()
 endif()
 
@@ -167,6 +183,9 @@ if(MEDIAFILTER2_BUILD_BENCHMARKS)
     add_executable(mediafilter2_pool_bench benchmarks/bench_pool_concurrent.cpp)
     target_link_libraries(mediafilter2_pool_bench PRIVATE mediafilter2 Threads::Threads)
 
+    add_executable(mediafilter2_mp4_demux_bench benchmarks/bench_mp4_demux.cpp)
+    target_link_libraries(mediafilter2_mp4_demux_bench PRIVATE mediafilter2 Threads::Threads)
+
     if(CUDAToolkit_FOUND AND X11_FOUND AND X11_Xext_FOUND)
         add_executable(mediafilter2_screen_nvenc_bench benchmarks/bench_screen_nvenc.cpp)
         target_link_libraries(mediafilter2_screen_nvenc_bench PRIVATE mediafilter2 Threads::Threads)
@@ -176,6 +195,7 @@ if(MEDIAFILTER2_BUILD_BENCHMARKS)
         target_compile_options(mediafilter2_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_buffer_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_pool_bench PRIVATE -Wall -Wextra)
+        target_compile_options(mediafilter2_mp4_demux_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_lockfree_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_direct_bench PRIVATE -Wall -Wextra)
         target_compile_options(mediafilter2_graph_owned_bench PRIVATE -Wall -Wextra)
@@ -208,9 +228,13 @@ if(MEDIAFILTER2_BUILD_TESTS)
         tests/test_runtime.cpp
         tests/test_lockfree.cpp
         tests/test_cuda_surface.cpp
-        tests/test_screen_nvenc.cpp)
+        tests/test_screen_nvenc.cpp
+        tests/test_mp4_demux.cpp
+        tests/test_mov_avi_demux.cpp)
 
     target_link_libraries(mediafilter2_tests PRIVATE mediafilter2 Threads::Threads)
+    target_compile_definitions(mediafilter2_tests PRIVATE
+        MEDIAFILTER2_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
     if(NOT MSVC)
         target_compile_options(mediafilter2_tests PRIVATE -Wall -Wextra)

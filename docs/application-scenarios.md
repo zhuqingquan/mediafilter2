@@ -13,6 +13,8 @@
 > - [lockfree-architecture.md](lockfree-architecture.md)
 > - [buffer-design.md](buffer-design.md)
 > - [display-capture.md](display-capture.md)
+> - [mp4-demux.md](mp4-demux.md)
+> - [media-format-support.md](media-format-support.md)（Demuxer/Muxer 格式支持矩阵）
 
 ## 1. 状态说明
 
@@ -27,12 +29,13 @@
 
 | ID | 场景 | 模式 | 当前状态 | 主要缺口 |
 | --- | --- | --- | --- | --- |
-| AS-01 | 极速转码 | `throughput` | Partial | file demux/decode、muxer |
+| AS-01 | 极速转码 | `throughput` | Partial | file decode、muxer（demux 已提供独立模块） |
 | AS-02 | 实时直播（采集源） | `realtime` | Partial | RTMP sink、音频、A/V sync |
 | AS-03 | 文件当直播源推 RTMP | `realtime` | Partial | file source、RTMP sink、startup/网络背压 |
 | AS-04 | 倍速播放 | `playback` | Partial | PTS 缩放、音频重采样、seek/pause |
 | AS-05 | 采集 + 编码 + 本地预览 | `realtime` | Supported | 生产级 GPU 显示（当前 D2H 验证节点） |
 | AS-06 | 多路/多分支并发（待补充） | 任意 | Partial | 边级队列、多路 mux/混流 |
+| AS-07 | MP4/MOV/AVI demux / 裸流拆分 | `throughput` | Supported | Graph 多端口源接入、更多编码 |
 
 ---
 
@@ -72,12 +75,15 @@ file.demux/decode -> [convert] -> video.encode -> mux/file
 
 - `throughput`、可配置 batch、block 队列、EOS/drain：已实现；
 - NVENC H.264：已实现；
-- 文件 demux/decode：缺失；
+- 文件 demux：已提供独立的 `MediaDemuxer` / `MediaSplitter`（MP4/MOV/AVI；
+  H.264/H.265/AAC/MP3/MJPEG/MPEG-4/PCM 裸流提取，见 [mp4-demux.md](mp4-demux.md)），
+  但尚未接入 Graph；
+- 文件 decode：缺失；
 - muxer：缺失（当前输出裸 Annex-B）。
 
 **验证 filter（P1）**：
 
-- `file.demux` + `video.decode`（FFmpeg 或 NVDEC）；
+- `file.demux`（Graph 多端口源；独立 demux 模块已有）+ `video.decode`（FFmpeg 或 NVDEC）；
 - `file.mux`（MP4/FLV）；
 - 验收：60s 文件转码 < 实时，零丢帧，输出时长/PTS 正确。
 
@@ -181,7 +187,7 @@ rate = 1.0
 **当前能力**：
 
 - P0 的 Clock + 源 pacing + `drop-oldest` + EOS 机制可以表达该场景；
-- 文件 source/decode：缺失；
+- 文件 source/decode：缺失；独立 MP4 demux 模块已可用，但尚未接入 Graph/实时 pacing；
 - RTMP sink：缺失；
 - startupBufferMs / sink 网络背压：尚未实现。
 
@@ -217,7 +223,7 @@ file.decode -> video.sync  -> display
 
 - P0 的 `playback.rate` 只改变**调度速度**；
 - PTS 缩放、视频丢/补帧、音频重采样/time-stretch：缺失；
-- 文件源、音频 sink：缺失；
+- 文件源、音频 sink：缺失；独立 MP4 demux 模块已可用，但尚未接入 Graph；
 - pause/seek：缺失。
 
 **验证 filter（P1/P2）**：
@@ -276,7 +282,39 @@ screen --fanout--> enc -> file/stream
 
 ---
 
-## 9. 架构能力矩阵
+## 9. AS-07 MP4/MOV/AVI demux / 裸流拆分
+
+**目标**：把 MP4、MOV、AVI 中的音视频轨道拆成多个裸流文件，不依赖第三方音视频库；
+MP4 路径还能与 FFmpeg stream-copy 做 benchmark 对照。
+
+**当前状态：Supported（独立模块 + CLI + 功能测试；benchmark 仅 MP4）**
+
+- `MediaDemuxer` 按文件内容自动识别 MP4/MOV/AVI；`Mp4Demuxer` / `MovDemuxer`
+  处理非分片 ISO BMFF（含 QuickTime audio v0/v1），`AviDemuxer` 处理 RIFF
+  AVI/OpenDML（包括 `AVIX`、`rec` list、`idx1` 关键帧与无 idx1 回退）；
+- `MediaSplitter` 输出 H.264/H.265 Annex-B、AAC ADTS、MP3、MJPEG、MPEG-4 Visual、
+  WAV(PCM)；AVI H.264/H.265 的 Annex-B 直接透传，带 avcC/hvcC 时转换；
+- CLI：`mediafilter2_demux`（旧 `mediafilter2_mp4_demux` 保留）；benchmark：
+  `mediafilter2_mp4_demux_bench`（MP4 H.264+AAC）；
+- 对 ISO BMFF box/sample table/chunk 与 AVI RIFF/chunk 范围做校验；支持覆盖策略、
+  失败清理、WAV header 与实际 payload 一致性校验；
+- MP4 与 FFmpeg 的对比：1080p60s 快于 FFmpeg，4K60s 接近但略慢；解码帧与 AAC
+  字节一致性由 benchmark 校验。环境和完整结果见
+  [benchmark 记录](benchmarks/2026-12-15-mp4-demux.md)；
+- 限制：尚未接入 Graph（Graph 还缺多端口源）；fMP4、加密、QuickTime audio v2、
+  AVI 的 WMV/WMA/AC-3/AV1/Opus 等见 [mp4-demux.md](mp4-demux.md)。
+
+**验证**：
+
+```bash
+./build-rel/mediafilter2_demux tests/data/mov/h264_aac.mov --list
+./build-rel/mediafilter2_demux tests/data/avi/h264_aac.avi /tmp/aviout --overwrite
+./build-rel/mediafilter2_mp4_demux_bench /tmp/mp4bench/bench_1080p_60s.mp4 10
+```
+
+---
+
+## 10. 架构能力矩阵
 
 | 能力 | AS-01 | AS-02 | AS-03 | AS-04 | AS-05 |
 | --- | --- | --- | --- | --- | --- |
@@ -286,7 +324,8 @@ screen --fanout--> enc -> file/stream
 | Queue block/drop | 有 | 有 | 有 | 有 | 有 |
 | 可配置 batch | 有 | 有 | 有 | 有 | 有 |
 | EOS/drain | 有 | N/A | 有 | 需要 | N/A |
-| File demux/decode source | 缺 | N/A | 缺 | 缺 | N/A |
+| File demux（独立模块） | 有 | N/A | 有 | 有 | N/A |
+| File decode source | 缺 | 缺 | 缺 | 缺 | N/A |
 | Decoder | 缺 | 缺 | 缺 | 缺 | N/A |
 | Encoder | 有 | 有 | 有 | N/A | 有 |
 | Muxer/RTMP sink | 缺 | 缺 | 缺 | N/A | 缺 |
@@ -311,35 +350,40 @@ screen --fanout--> enc -> file/stream
 | GPU 预览 | N/A | 缺 | N/A | 缺 | 部分（D2H） |
 
 > `有` 指机制已落地；`缺` 指尚未实现；`部分` 指只完成调度/验证级。
+> AS-07 的 MP4/MOV/AVI demux/拆流能力单独以“独立模块”验证；它没有进入上表的 Graph
+> 拓扑，因此 `File demux（独立模块）` 一列为“有”，而 `file.demux` Graph filter
+> 仍然没有。
 
-## 10. 架构满足度结论
+## 11. 架构满足度结论
 
 - **AS-05**：已满足（验证级）。
+- **AS-07**：已满足（独立模块 + CLI + benchmark；不含 Graph 接入）。
 - **AS-02**：视频-only 部分满足；完整直播需要 RTMP + 音频 + A/V sync。
-- **AS-01 / AS-03 / AS-04**：P0 调度基础已就绪，但缺文件源/解码/muxer/音频/rate 处理，端到端不满足。
+- **AS-01 / AS-03 / AS-04**：P0 调度基础已就绪，但缺文件解码/文件源/muxer/音频/rate 处理，端到端不满足。
 - **AS-06**：执行结构可扩展，边队列/多路 mux/验收待补。
 
-因此，当前阶段应继续完善**基础架构**，而不是先实现场景专用 filter：
+基础架构仍有缺口，但已开始用独立业务模块验证（AS-07）。下一步优先级：
 
-1. FILE source/demux/decode；
+1. FILE decode source（独立 MP4 demux 已有，需接入 Graph 多端口源）；
 2. muxer / RTMP sink + 网络背压；
 3. audio device source/sink、audio master clock、resample/time-stretch；
 4. PTS rate、video sync、pause/seek/EOS frame；
 5. 边级队列与延迟预算。
 
-## 11. 特定 filter 的验证顺序
+## 12. 特定 filter 的验证顺序
 
 建议按以下顺序实现/验证，避免在架构未定时返工：
 
 1. **AS-05**（已可用）：采集/编码/显示，验证零拷贝与并行。
-2. **AS-01**：file.decode + encode + file.mux，验证 throughput/EOS/零丢帧。
-3. **AS-03**：file.decode source 的 realtime pacing + rtmp.sink，验证 VOD-to-live。
-4. **AS-02**：screen → rtmp，再补音频/A-V sync。
-5. **AS-04**：video.sync + audio.resample + audio.sink，验证倍速与同步。
+2. **AS-07**（已可用）：MP4/MOV/AVI demux/裸流拆分，验证零第三方容器解析与 I/O；下一步补 Graph 多端口接入与更多 AVI 编码的 benchmark。
+3. **AS-01**：file.demux（接入 Graph）+ video.decode + encode + file.mux，验证 throughput/EOS/零丢帧。
+4. **AS-03**：file.decode source 的 realtime pacing + rtmp.sink，验证 VOD-to-live。
+5. **AS-02**：screen → rtmp，再补音频/A-V sync。
+6. **AS-04**：video.sync + audio.resample + audio.sink，验证倍速与同步。
 
 每个场景的 filter 只负责 I/O/编解码/同步/协议，不应把场景逻辑写入 core。
 
-## 12. 新增场景模板
+## 13. 新增场景模板
 
 ````markdown
 ## AS-XX 场景名称（Draft）
@@ -374,6 +418,9 @@ screen --fanout--> enc -> file/stream
 **当前状态**：Draft / Partial / Supported / Gap
 ````
 
-## 13. 变更记录
+## 14. 变更记录
 
 - 2026-12-14：建立场景清单；录入 AS-01～AS-06；标注 P0 后的架构满足度。
+- 2026-12-15：新增 AS-07（MP4 demux / 裸流拆分，独立模块 + CLI + benchmark）；
+  随后扩展 MOV/AVI demuxer、MP3/MJPEG/MPEG-4/PCM 拆流与对应测试；同步更新
+  AS-01/03/04 的 demux 状态与能力矩阵。

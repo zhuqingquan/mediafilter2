@@ -27,7 +27,7 @@ cmake --build build-nocuda
 ./build-nocuda/mediafilter2_tests
 ```
 
-- 当前测试规模：CUDA+X11 可用时 **142 个**；关闭 CUDA 时 **132 个**。
+- 当前测试规模：CUDA+X11 可用时 **163 个**；关闭 CUDA 时 **153 个**。
 - CUDA/X11/NVENC 不可用、或缺少 `DISPLAY` 时，相关测试会打印 skip，不应当作失败。
 - 仅修改文档不需要构建；修改并发/队列/buffer 代码时，至少同时跑 CUDA 与 no-CUDA 两个测试目标。
 - 性能数字只在 Release 构建、同一机器/驱动/电源状态下比较；不要把某次 benchmark 当协议保证。
@@ -41,7 +41,9 @@ cmake --build build-nocuda
 - `mediafilter_graph` 通过 JSON 在运行时建图；
 - 线程全部由 Graph 的 `graph_executor` 创建和回收；
 - 数据面使用 `MediaBuffer` / `MediaBufferPool`，支持 Host / CUDA / NvBufSurface / GL Texture；
-- 已支持屏幕采集、NVENC H.264 编码、显示/预览和基础音频处理。
+- 已支持屏幕采集、NVENC H.264 编码、显示/预览和基础音频处理；
+- 提供不依赖第三方音视频库的 MP4/MOV/AVI demux 与裸流拆分独立模块
+  （H.264/H.265 Annex-B、AAC ADTS、MP3、MJPEG、MPEG-4、WAV/PCM），尚未接入 Graph。
 
 两条数据面并存，但职责不同：
 
@@ -165,6 +167,7 @@ include/mediafilter2/
   lockfree/         spsc_ring、mpmc_ring、latest_slot、edge_queue 原语
   capture/          screen capture 相关
   codec/            NVENC encoder
+  demux/            独立 MP4/MOV/AVI demux / 裸流拆分（非 Graph filter）
   mediafilter2.h    聚合头文件
 
 src/                实现
@@ -183,6 +186,11 @@ third_party/        少量第三方代码
 - Executor：[include/mediafilter2/graph/executor.h](include/mediafilter2/graph/executor.h)
 - Buffer 池：[src/buffer_pool.cpp](src/buffer_pool.cpp)
 - 节点注册：[src/filter_registry.cpp](src/filter_registry.cpp)
+- 通用 demux/拆流：[include/mediafilter2/demux/media_demuxer.h](include/mediafilter2/demux/media_demuxer.h) /
+  [media_splitter.h](include/mediafilter2/demux/media_splitter.h)；
+- 容器实现：[src/mp4_demuxer.cpp](src/mp4_demuxer.cpp)、[src/avi_demuxer.cpp](src/avi_demuxer.cpp)、
+  [src/media_demuxer.cpp](src/media_demuxer.cpp)、[src/media_splitter.cpp](src/media_splitter.cpp)；
+- 兼容入口：`mp4_demuxer.h` / `mp4_splitter.h` 仍提供旧类名与函数名。
 
 ## 4. 节点接口与扩展点
 
@@ -370,6 +378,7 @@ Release 构建后：
 ./build-rel/mediafilter2_latest_bench 1000000 50000
 ./build-rel/mediafilter2_pool_bench 8 500000
 ./build-rel/mediafilter2_buffer_bench
+./build-rel/mediafilter2_mp4_demux_bench /tmp/mp4bench/bench_1080p_60s.mp4 10
 ```
 
 CUDA/X11 可用时还可跑：
@@ -407,6 +416,8 @@ DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300 xcomposi
 - [docs/display-capture.md](docs/display-capture.md)：X11 采集、XComposite/XShm、回退；
 - [docs/nvenc-encoding.md](docs/nvenc-encoding.md)：NVENC 编码与零拷贝；
 - [docs/application-scenarios.md](docs/application-scenarios.md)：业务场景能力映射；
+- [docs/media-format-support.md](docs/media-format-support.md)：**Demuxer/Muxer 格式支持与不支持总表**；
+- [docs/mp4-demux.md](docs/mp4-demux.md)：MP4/MOV/AVI demux/裸流拆分、实现细节、已知限制；
 - [docs/lockfree-status.md](docs/lockfree-status.md)：**当前 lock-free 状态/限制**（优先读）；
 - [docs/lockfree-retrospective.md](docs/lockfree-retrospective.md)：整个改造的尝试/取舍复盘。
 
@@ -419,7 +430,9 @@ DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300 xcomposi
 - [docs/architecture-review.md](docs/architecture-review.md)：与 GStreamer/WebRTC/
   FFmpeg 等架构对比及长期改进方向；
 - [docs/benchmarks/2026-12-14-lockfree-phase1.md](docs/benchmarks/2026-12-14-lockfree-phase1.md)：
-  Phase 1/2 实测记录（部分为历史数据）。
+  Phase 1/2 实测记录（部分为历史数据）；
+- [docs/benchmarks/2026-12-15-mp4-demux.md](docs/benchmarks/2026-12-15-mp4-demux.md)：
+  MP4 demux/拆流 vs FFmpeg stream-copy 的 benchmark 记录（warm page cache）。
 
 **冲突时的优先级**：当前代码/测试 > `lockfree-status.md` / `runtime-policy.md` /
 `execution-model.md` / `buffer-design.md` > 历史设计/审查文档。
@@ -444,7 +457,13 @@ DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300 xcomposi
 - 只保证数据面边界内无锁，不承诺全进程无锁；
 - CUDA/NVENC/X11/FFmpeg/驱动内部锁不可消除；
 - playback 的 PTS 缩放/重采样/time-stretch/seek 仍属于后续阶段；
-- 外部设备/显示/NVENC 测试依赖硬件与 `DISPLAY`，会 skip。
+- 外部设备/显示/NVENC 测试依赖硬件与 `DISPLAY`，会 skip；
+- demux 是独立模块，尚未接入 Graph；当前支持非分片 MP4/MOV、
+  RIFF AVI/OpenDML 的核心编码拆分；fMP4、加密、QuickTime audio v2、
+  AV1/Opus/WMV/WMA 等见专题文档；
+- 当前**没有** MP4/MOV/AVI 容器 muxer，也没有通用 `MediaMuxer` API；
+  只有 `MediaSplitter` 内部的 WAV(PCM)/ADTS(AAC)/Annex-B/raw 写出。
+  格式支持/不支持总表见 [docs/media-format-support.md](docs/media-format-support.md)。
 
 ## 10. 开发流程检查清单
 

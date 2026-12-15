@@ -17,6 +17,15 @@ interop 零拷贝**（窗口 pixmap → GL 纹理 → FBO → CUDA array → NVE
 Annex-B H.264；720p 端到端延迟 p50 约 2.6 ms（XShm）/ 12 ms（XComposite，
 含 GL 合成），1440p 约 7.2 / 15 ms。
 
+另提供不依赖第三方音视频库的 **MP4 / MOV / AVI demux 与裸流拆分**模块：
+ISO BMFF（MP4/MOV，含 QuickTime audio v0/v1）与 RIFF AVI/OpenDML；
+输出 H.264/H.265 Annex-B、AAC ADTS、MP3、MJPEG、MPEG-4 Visual、WAV(PCM)；
+`MediaDemuxer` 自动识别容器，`MediaSplitter` 拆流；MP4 路径带与 FFmpeg
+stream-copy 的 benchmark。该模块目前是独立模块（Graph 尚没有多输出端口 demux
+源），详见 [docs/mp4-demux.md](docs/mp4-demux.md)；**Demuxer / Muxer 格式支持与不支持
+总表**见 [docs/media-format-support.md](docs/media-format-support.md)。当前没有
+MP4/MOV/AVI 容器 muxer，只有拆流层内有限的 WAV(PCM)/ADTS(AAC)/Annex-B 写出。
+
 基础数据结构参考了
 [zhuqingquan/media_filter](https://github.com/zhuqingquan/media_filter)：
 `MemBuf`、`PictureRaw`、`PcmData`、`PictureCodec`、`AudioCodec`、`mediadata_tpl`、
@@ -296,6 +305,60 @@ Executor profile/亲和性/实时优先级见 [docs/execution-model.md](docs/exe
 XComposite 的“零拷贝”指没有 CPU 像素拷贝，但 GPU 合成所有窗口仍有 CPU
 draw-call 成本；实测数据见文末性能基线。
 
+### 9. MP4 / MOV / AVI demux 与裸流拆分
+
+`MediaDemuxer` 按文件内容自动识别容器：
+
+- **ISO BMFF（MP4/MOV）**：`Mp4Demuxer` 解析 `moov → trak → mdia/minf/stbl →
+  stsz/stts/ctts/stsc/stco/co64/stss`，支持 QuickTime audio sample entry v0/v1；
+  `MovDemuxer` 是同一实现的别名；packet 按 DTS 交织。
+- **AVI（RIFF/OpenDML）**：`AviDemuxer` 解析 `hdrl/avih/strl/strh/strf`、扫描
+  `movi`（包括 `LIST rec ` 和追加的 `RIFF AVIX`），packet 保持文件 chunk 顺序；
+  关键帧优先用 `idx1` 的 `AVIIF_KEYFRAME`，无 idx1 时按 H.264/H.265/MPEG-4 码流
+  特征回退识别。
+- 两条路径都只用 POSIX `mmap` 给出 sample view，不预读全部 payload；没有内部线程。
+
+`MediaSplitter` 在 demux 之上写裸流：
+
+| 容器 | 视频 | 音频 |
+| --- | --- | --- |
+| MP4/MOV | H.264 `avc1/avc3` + `avcC` → Annex-B `.h264`；H.265 `hvc1/hev1` + `hvcC` → `.h265` | AAC `mp4a`+`esds` → ADTS `.aac`；MP3-in-MP4 → `.mp3` |
+| AVI | H.264/H.265（Annex-B 透传，或 avcC/hvcC 长度前缀转换）→ `.h264/.h265`；MPEG-4 Visual → `.m4v`；MJPEG → `.mjpeg` | AAC raw+ASC → ADTS `.aac`；MP3 → `.mp3`；PCM → WAV `.wav` |
+
+```cpp
+MediaDemuxer demuxer;
+std::string error;
+demuxer.open("input.avi", &error);           // 自动识别 mp4/mov/avi
+// demuxer.format() / demuxer.tracks()
+
+DemuxPacket packet;
+while (demuxer.readNextPacket(packet, &error) == DemuxReadStatus::Ok)
+{
+    // packet.data 指向只读 mmap；packet.dts/pts 是 track timescale ticks
+}
+
+MediaSplitOptions options;                   // overwrite / extractVideo / extractAudio
+MediaSplitResult result;
+MediaSplitter::split("input.avi", "out_dir", options, result, &error);
+// out_dir/input.track1.h264, out_dir/input.track2.aac ...
+```
+
+已知容器时也可以直接用 `Mp4Demuxer` / `MovDemuxer` / `AviDemuxer`；旧的
+`Mp4TrackInfo`、`Mp4Packet`、`Mp4ReadStatus`、`Mp4Splitter`、
+`Mp4SplitOptions`、`mp4SplitOutputFileName` 等名称保留为兼容别名。
+
+```bash
+./build-rel/mediafilter2_demux input.mov --list
+./build-rel/mediafilter2_demux input.avi out_dir --overwrite
+./build-rel/mediafilter2_demux_bench /tmp/mp4bench/bench_1080p_60s.mp4 10
+```
+
+失败时会清理本次写入的输出文件（`overwrite=true` 时包括已被覆盖的旧文件）；
+已存在文件在 `overwrite=false` 时不会被覆盖或删除。`mediafilter2_mp4_demux`
+仍作为同一实现的兼容命令保留。支持矩阵、AVI 细节、边界校验、已知限制和测试见
+[docs/mp4-demux.md](docs/mp4-demux.md)；按“容器 × 编码 × Muxer”整理的支持/不支持
+速查表见 [docs/media-format-support.md](docs/media-format-support.md)。
+
 ## 目录结构
 
 ```
@@ -327,6 +390,14 @@ mediafilter2/
 │   │   └── async_frame_buffer.h # 通用双缓冲工具（可独立使用）
 │   ├── codec/             # 编解码
 │   │   └── nvenc_encoder.h      # NVENC 封装（动态加载/设备指针/CUDA array）
+│   ├── demux/             # 文件容器（独立模块，非 Graph filter）
+│   │   ├── demux_types.h        # DemuxTrackInfo / DemuxPacket / Framing
+│   │   ├── media_demuxer.h      # 自动识别 MP4/MOV/AVI
+│   │   ├── mp4_demuxer.h        # non-fragmented ISO BMFF（MP4/MOV）
+│   │   ├── mov_demuxer.h        # MOV 入口（Mp4Demuxer 别名）
+│   │   ├── avi_demuxer.h        # RIFF AVI / OpenDML
+│   │   ├── media_splitter.h     # MP4/MOV/AVI → 裸流
+│   │   └── mp4_splitter.h       # 旧 API 兼容别名
 │   ├── filter/            # 节点框架
 │   │   ├── filter_result.h
 │   │   ├── mediafilter.h    # ★ 节点模板
@@ -350,6 +421,12 @@ mediafilter2/
 │   └── mediafilter2.h     # 汇总头文件
 ├── src/                   # 非模板实现
 │   ├── executor.cpp            # ★ Graph Executor 实现
+│   ├── mp4_demuxer.cpp          # ISO BMFF parser / sample tables
+│   ├── avi_demuxer.cpp          # RIFF AVI/OpenDML parser + movi scan
+│   ├── media_demuxer.cpp        # 容器自动识别/分发
+│   ├── media_splitter.cpp       # Annex-B/ADTS/raw/WAV writer + 失败清理
+│   ├── demux_codec_config.cpp   # avcC/hvcC/ASC 共用解析
+│   ├── demux_file.cpp           # POSIX mmap 共用层
 │   ├── capture_backend.h        # 采集后端接口
 │   ├── video_display_filter.cpp # X11 预览节点实现
 │   ├── xshm_capture.cpp         # XShm 后端
@@ -359,6 +436,7 @@ mediafilter2/
 │   ├── graph_demo.cpp
 │   ├── screen_nvenc_demo.cpp
 │   ├── screen_nvenc_display_demo.cpp  # 采集->编码+窗口显示
+│   ├── media_demux_demo.cpp           # MP4/MOV/AVI 拆流 CLI（自动识别）
 │   └── configs/
 │       ├── av_graph.json
 │       ├── source_graph.json
@@ -368,6 +446,7 @@ mediafilter2/
 ├── benchmarks/            # 基线性能测试
 │   ├── bench_pipeline.cpp
 │   ├── bench_buffer.cpp         # 内存/零拷贝基准
+│   ├── bench_mp4_demux.cpp      # MP4 拆流 vs FFmpeg stream-copy
 │   └── bench_screen_nvenc.cpp   # 采集+NVENC 基准
 ├── docs/
 │   ├── application-scenarios.md # ★ 业务场景清单（持续补充）
@@ -381,11 +460,15 @@ mediafilter2/
 │   ├── execution-model.md       # ★ Executor/线程所有权/源 worker
 │   ├── runtime-policy.md        # ★ throughput/realtime/playback、队列、EOS
 │   ├── display-capture.md       # ★ 显示器采集实现（XComposite/XShm）
+│   ├── media-format-support.md  # ★ Demuxer/Muxer 格式支持与不支持矩阵
+│   ├── mp4-demux.md             # ★ MP4/MOV/AVI demux 与裸流拆分
 │   └── nvenc-encoding.md        # ★ NVENC 编码实现
-└── tests/                 # 单元测试（无第三方依赖）
+└── tests/                 # 单元测试（无第三方依赖；含 tests/data/{mp4,mov,avi} fixture）
 ```
 
-Benchmark 记录：[docs/benchmarks/2026-12-14-lockfree-phase1.md](docs/benchmarks/2026-12-14-lockfree-phase1.md)。
+Benchmark 记录：
+- [docs/benchmarks/2026-12-14-lockfree-phase1.md](docs/benchmarks/2026-12-14-lockfree-phase1.md)
+- [docs/benchmarks/2026-12-15-mp4-demux.md](docs/benchmarks/2026-12-15-mp4-demux.md)
 
 ## 构建与测试
 
@@ -399,6 +482,7 @@ ctest --test-dir build --output-on-failure   # 或直接运行 ./build/mediafilt
 ./build/mediafilter2_graph_demo examples/configs/source_graph.json   # 同步源节点
 ./build/mediafilter2_graph_demo examples/configs/async_source_graph.json  # Executor 源 worker
 ./build/mediafilter2_screen_nvenc_demo /tmp/out.h264 1280 720 60 300    # 屏幕采集+NVENC
+./build/mediafilter2_demux tests/data/mp4/h264_aac.mp4 /tmp/mp4out --overwrite  # MP4/MOV/AVI 拆流
 ```
 
 可选开关：
@@ -480,6 +564,21 @@ Buffer/Pool/零拷贝层已经把帧传递、扇出、设备内存这几条路�
 XComposite 消除了采集侧的 CPU 像素拷贝，但 GPU 合成所有窗口的驱动/draw call
 成本较高，且这部分采集/合成时间现在计入端到端延迟；后续用 XDamage/窗口树
 缓存/遮挡剔除降低 CPU 与延迟。
+
+MP4 demux/拆流（`mediafilter2_mp4_demux_bench`，FFmpeg 6.1.1 stream copy，
+warm page cache，10 次迭代中位数；输入由 FFmpeg synthetic testsrc2/sine 生成）：
+
+| 输入 | mediafilter2 | FFmpeg | 中位数加速比 |
+| --- | ---: | ---: | ---: |
+| 1080p / 60s，132 MiB，H.264+AAC | 127.7 ms | 170.3 ms | **1.33×** |
+| 4K / 60s，491 MiB，H.264+AAC | 468.0 ms | 458.2 ms | **0.98×** |
+
+计时包含打开输入、解析和写裸流文件，不包含后面的解码校验；FFmpeg 子进程启动
+计入其耗时。校验结果：视频解码帧 SHA256 一致，AAC ADTS 字节完全一致；输出
+字节数相差 30 B 来自 Annex-B 起始码/参数集写入策略。benchmark 工具现已通过
+`MediaDemuxer` 支持 MP4/MOV 及带 H.264/H.265/AAC 轨道的 AVI 输入；上表两组
+数据为 MP4 输入。完整环境与命令见
+[docs/benchmarks/2026-12-15-mp4-demux.md](docs/benchmarks/2026-12-15-mp4-demux.md)。
 
 ## 架构评审（重要）
 

@@ -26,6 +26,13 @@
 #include "mediafilter2/buffer/cuda_surface.h"
 #endif
 
+#include "mediafilter2/demux/avi_demuxer.h"
+#include "mediafilter2/demux/media_demuxer.h"
+#include "mediafilter2/demux/media_splitter.h"
+#include "mediafilter2/demux/mov_demuxer.h"
+#include "mediafilter2/demux/mp4_demuxer.h"
+#include "mediafilter2/demux/mp4_splitter.h"
+
 #include "mediafilter2/frame/audio_data.h"
 #include "mediafilter2/frame/codec_data.h"
 #include "mediafilter2/frame/frame_clone.h"

@@ -237,7 +237,7 @@ P0 的 EOS 是**状态与 drain**；EOS 帧向 sink 传播、muxer finalize 仍�
 
 仍属于 P1：
 
-- 文件 demux/解码源、RTMP/muxer；
+- 文件解码源 / Graph 多端口 demux 接入、RTMP/muxer（独立 MP4/MOV/AVI demux 模块已实现，见 [mp4-demux.md](mp4-demux.md)）；
 - PTS 缩放、seek/pause、音频重采样/time-stretch；
 - 音频主时钟/A-V 同步；
 - Error Bus、EOS 帧传播；

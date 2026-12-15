@@ -23,6 +23,9 @@ Annex-B H.264；720p 端到端延迟 p50 约 2.6 ms（XShm）/ 12 ms（XComposit
 `PICTURE_FORMAT`、`PCM_FORMAT`、`FrameMetaData` 等，并在其基础上做了整理与修正
 （见文末「与参考库的差异」）。
 
+> 新开发者/编码代理请先读 [AGENT.md](AGENT.md)，其中汇总了架构、设计原则、
+> 当前主路径、已知限制和开发检查清单。
+
 ## 设计
 
 ### 1. 一个节点 = 一个 `mediafilter<T>`

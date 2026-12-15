@@ -70,3 +70,4 @@
 - [lockfree-architecture.md](lockfree-architecture.md)
 - [runtime-policy.md](runtime-policy.md)
 - [benchmarks/2026-12-14-lockfree-phase1.md](benchmarks/2026-12-14-lockfree-phase1.md)
+- [lockfree-design-review.md](lockfree-design-review.md)

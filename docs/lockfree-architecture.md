@@ -4,6 +4,8 @@
 > 从 mutex + condition_variable 改为有界无锁队列/无锁 RingBuffer。
 >
 > 本文先给结论和适用性判断，再给数据结构、拓扑改造、迁移步骤和验收标准。
+> 架构复杂度/过度设计复审见
+> [lockfree-design-review.md](lockfree-design-review.md)。
 > 本文不主张“整个进程零锁”——OS、CUDA/NVENC、X11/EGL、FFmpeg 内部仍有锁，
 > 也不应为了形式上的无锁牺牲正确性和可维护性。
 

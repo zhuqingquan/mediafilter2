@@ -134,7 +134,7 @@ void graphLatestRuntime(uint64_t count)
         "nodes": [
             { "id": "a", "type": "video.passthrough" },
             { "id": "b", "type": "video.passthrough",
-              "queue": { "backend": "latest", "capacity": 2 } }
+              "queue": { "policy": "drop-oldest", "capacity": 2 } }
         ],
         "edges": [ { "from": "a", "to": "b" } ]
     })";

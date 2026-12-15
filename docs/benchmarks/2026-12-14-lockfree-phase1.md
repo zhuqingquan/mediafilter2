@@ -90,12 +90,12 @@ mpmc:  1P2C 9.1,  1P4C 6.3, 2P1C 13.4, 2P2C 7.5,  2P4C 6.3,
        4P1C 10.5, 4P2C 8.3,  4P4C 6.7 Mops/s
 ```
 
-因此 `auto` 仅对 4+ 上游选择 MPMC，其余多上游仍是 mutex。
+`queue.backend/auto` 已移除；MPMC 原语保留，但不再进入默认运行时。
 
-## 4. Graph 队列对比
+## 4. Graph 队列对比（历史；node SPSC 后端已移除）
 
 ```bash
-./build-rel/mediafilter2_graph_queue_bench 200000
+# 当前对比：./build-rel/mediafilter2_graph_owned_bench 10000
 ```
 
 3 节点 passthrough，1080p 帧句柄，独立生产者/消费者线程，容量 256，
@@ -146,31 +146,29 @@ speedup: 4.51x
 简单 3 节点链：
 
 ```text
-node-spsc    5,176,010 frames/s  (0.193 us/frame)
-graph-owned  4,843,621 frames/s  (0.206 us/frame)
-speedup: 0.94x
+node-mutex   2,080,060 frames/s  (0.481 us/frame)
+graph-owned  6,537,200 frames/s  (0.153 us/frame)
+speedup:     3.14x
 ```
 
-Graph-owned 第一版在简单单链上没有性能优势，原因是每节点多了 per-edge
-space/pop/push 检查；它的目标是边级隔离和 fanout。
+Graph-owned 第一版曾为 0.94×；收敛后 node 路径只保留 mutex，Graph-owned
+在 batch/末尾 move/edgeStats 默认关闭后明显反超。
 
 1→2 fanout（同一 harness）：
 
 ```text
-node-spsc      2,784 source-frames/s
-graph-owned    3,673,068 source-frames/s
+node-mutex      ~2.2k source-frames/s
+graph-owned     ~5.4M source-frames/s (shareFanout=true)
 ```
 
-node-spsc fanout 在本 benchmark 中出现异常低吞吐（约 0.36ms/帧），
-说明现有节点共享输出队列 + fanout 路径存在调度/背压问题，需要单独排查；
-Graph-owned 每边独立队列的表现明显更符合预期。该数字不能直接当作
-通用加速比，但验证了边级队列的价值。
+node 路径的瓶颈是 fanout 深拷贝（约 0.077ms/帧），不是 mutex 本身；
+Graph-owned 只读分支可用 shareFanout 零拷贝。
 
 ## 4.3 Graph-owned per-stage screen 回归
 
 ```bash
-DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300     xcomposite per-stage node spsc
-DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300     xcomposite per-stage graph mutex
+DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300 xcomposite per-stage node
+DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 300 xcomposite per-stage graph
 ```
 
 结果：
@@ -200,23 +198,20 @@ node per-stage:         58.1 fps
 ```
 
 ```text
-[alloc] pool acquire/release 1080p: 79.4 ns/frame (基线)
-[alloc] pool acquire/release 1080p: 42.9 ns/frame (每类 MPMC 指针空闲环)
-
-8 threads x 500000:
-旧池: 2.79–3.74 Mops/s, allocations=8
-新池: 4.02–4.09 Mops/s, allocations=2000–2500 (MPMC 空闲环瞬时空)
+[alloc] pool acquire/release 1080p: 79.4 ns/frame (mutex 池，当前)
+[alloc] 8 threads x 500000: 约 3.4 Mops/s, allocations=8
 ```
 
-并发下 MPMC 指针环仍有少量 transient 误判分配，吞吐约提升 17%；后续可加
-thread-local cache 或更强的 in-flight 判断，进一步减少分配抖动。
+复审后已回退到 mutex 池；MPMC 指针环曾达到约 4.0 Mops/s（+17%），
+但并发下 allocations 约 2000–2500，需要 TLS cache/重试，复杂度收益不匹配。
+回退后并发 allocations 稳定为 8。
 
 Graph-owned 简单链（batch + 末尾分支 move + edgeStats 默认关闭）：
 
 ```text
-node-spsc    4.9–5.3M frames/s
-graph-owned  6.9–7.9M frames/s
-speedup:      1.43–1.49x
+node-mutex   2.08M frames/s
+graph-owned  6.5M frames/s
+speedup:     3.1x
 ```
 
 ## 4.5 LatestSlot 运行时 benchmark
@@ -294,11 +289,9 @@ per-stage 在背压/高负载下暴露了两个既有问题：
 ## 8. 结论与限制
 
 - SPSC 原语在 1P1C 下相对 mutex 有数量级提升；Graph 中实际收益约 2.1–2.3×；
-- 默认 mutex 路径无明显回退；SPSC 必须显式开启；
-- 当前 SPSC 只用于 **serial/inline/per-stage 且节点 in-degree <= 1** 的节点队列；
-- 仍不是完整 EdgeQueue：fan-in 自动退回 mutex，drop-oldest 不支持，
-  外部 producer/consumer 必须各自单线程；
-- 下一步：Graph-owned EdgeQueue、LatestSlot、buffer pool 索引环、MPMC fan-in。
+- 收敛后 node 路径只保留 mutex；serial/inline/per-stage 默认走 Graph-owned EdgeQueue；
+- Graph-owned 边队列按 policy 使用 SPSC（block/drop-newest）或 LatestSlot（drop-oldest）；
+- `queue.backend/Auto`、per-node backend 已移除。
 
 ## 9. 复现
 
@@ -306,7 +299,6 @@ per-stage 在背压/高负载下暴露了两个既有问题：
 cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-rel
 ./build-rel/mediafilter2_lockfree_bench
-./build-rel/mediafilter2_graph_queue_bench 200000
 ./build-rel/mediafilter2_bench
 DISPLAY=:1 ./build-rel/mediafilter2_screen_nvenc_bench 2560 1440 60 600
 ```

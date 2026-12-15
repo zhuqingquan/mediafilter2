@@ -258,7 +258,6 @@ private:
         m_pool = pool;
     }
 
-    void attachPoolClass(void* bufferClass) { m_poolClass = bufferClass; }
 
 private:
     mutable std::atomic<int> m_refCount{0};
@@ -283,7 +282,6 @@ private:
     uint32_t m_flags = 0;
 
     std::weak_ptr<MediaBufferPool> m_pool;
-    void* m_poolClass = nullptr;
     mutable ReleaseCallback m_releaseCallback;
 };
 

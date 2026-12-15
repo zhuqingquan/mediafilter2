@@ -212,235 +212,6 @@ TEST_CASE(runtime_eos_per_stage_source)
     graph.stop();
 }
 
-TEST_CASE(runtime_spsc_backend_serial_pipeline)
-{
-    const char* config = R"({
-        "executor": { "profile": "serial" },
-        "runtime": { "mode": "throughput",
-                     "queue": { "capacity": 64, "policy": "block", "backend": "spsc" } },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough" },
-            { "id": "b", "type": "video.passthrough" },
-            { "id": "c", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
-    })";
-
-    mediafilter_graph graph;
-    std::string error;
-    CHECK(graph.loadFromJson(config, &error));
-    CHECK(graph.videoFilter("a")->queueBackend() == QueueBackend::Spsc);
-    CHECK(graph.start());
-
-    const int count = 1000;
-    for (int i = 0; i < count; ++i)
-    {
-        auto frame = makeVideoFrame();
-        int result = MF_ERR_BUSY;
-        while (result == MF_ERR_BUSY)
-        {
-            result = graph.pushVideo("a", frame);
-            if (result == MF_ERR_BUSY)
-                std::this_thread::yield();
-        }
-
-        VideoData::SPtr output;
-        while (!graph.pullVideo("c", output))
-            std::this_thread::yield();
-    }
-
-    graph.stop();
-}
-
-TEST_CASE(runtime_spsc_backend_per_stage_pipeline)
-{
-    const char* config = R"({
-        "executor": { "profile": "per-stage" },
-        "runtime": { "mode": "throughput",
-                     "queue": { "capacity": 64, "policy": "block", "backend": "spsc" } },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough" },
-            { "id": "b", "type": "video.passthrough" },
-            { "id": "c", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
-    })";
-
-    mediafilter_graph graph;
-    std::string error;
-    CHECK(graph.loadFromJson(config, &error));
-    CHECK(graph.videoFilter("b")->queueBackend() == QueueBackend::Spsc);
-    CHECK(graph.start());
-
-    const int count = 1000;
-    for (int i = 0; i < count; ++i)
-    {
-        auto frame = makeVideoFrame();
-        int result = MF_ERR_BUSY;
-        while (result == MF_ERR_BUSY)
-        {
-            result = graph.pushVideo("a", frame);
-            if (result == MF_ERR_BUSY)
-                std::this_thread::yield();
-        }
-
-        VideoData::SPtr output;
-        while (!graph.pullVideo("c", output))
-            std::this_thread::yield();
-    }
-
-    graph.stop();
-}
-
-TEST_CASE(runtime_spsc_multi_input_falls_back_to_mutex)
-{
-    const char* config = R"({
-        "executor": { "profile": "serial" },
-        "runtime": { "mode": "throughput",
-                     "queue": { "capacity": 16, "policy": "block", "backend": "spsc" } },
-        "nodes": [
-            { "id": "va", "type": "video.passthrough" },
-            { "id": "vb", "type": "video.passthrough" },
-            { "id": "mix", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "va", "to": "mix" }, { "from": "vb", "to": "mix" } ]
-    })";
-
-    mediafilter_graph graph;
-    std::string error;
-    CHECK(graph.loadFromJson(config, &error));
-    // mix 有 2 个上游，不能安全使用 SPSC，自动退回 mutex
-    CHECK(graph.videoFilter("mix")->queueBackend() == QueueBackend::Mutex);
-    CHECK(graph.videoFilter("va")->queueBackend() == QueueBackend::Spsc);
-}
-
-TEST_CASE(mediafilter_latest_backend_drop_oldest)
-{
-    mediafilter<VideoData> filter("latest", 4, 4);
-    filter.setQueuePolicy(QueuePolicy::DropOldest);
-    CHECK(filter.setQueueBackend(QueueBackend::Latest));
-
-    for (int i = 1; i <= 5; ++i)
-    {
-        auto frame = makeVideoFrame();
-        frame->getRawData()->setTimestamp(i);
-        CHECK_EQ(filter.push(frame), int(MF_SUCCESS));
-    }
-
-    CHECK_EQ(filter.inputCount(), size_t(1));
-    CHECK_EQ(filter.stats().droppedFrames, uint64_t(4));
-
-    CHECK_EQ(filter.process(1), size_t(1));
-    VideoData::SPtr output;
-    CHECK(filter.pull(output));
-    CHECK(output != nullptr);
-    if (output)
-        CHECK_EQ(output->getRawData()->timestamp(), int64_t(5));
-    CHECK(filter.idle());
-}
-
-TEST_CASE(runtime_latest_backend_config)
-{
-    const char* config = R"({
-        "executor": { "profile": "serial" },
-        "runtime": { "mode": "realtime",
-                     "queue": { "capacity": 4, "backend": "latest" } },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough" },
-            { "id": "b", "type": "video.passthrough" },
-            { "id": "c", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
-    })";
-
-    mediafilter_graph graph;
-    std::string error;
-    CHECK(graph.loadFromJson(config, &error));
-    CHECK(graph.videoFilter("a")->queueBackend() == QueueBackend::Latest);
-    CHECK(graph.videoFilter("b")->queueBackend() == QueueBackend::Latest);
-    CHECK(graph.runtime().queuePolicy == QueuePolicy::DropOldest);
-}
-
-TEST_CASE(runtime_per_node_queue_overrides)
-{
-    const char* config = R"({
-        "executor": { "profile": "serial" },
-        "runtime": { "mode": "realtime",
-                     "queue": { "capacity": 8, "policy": "block", "backend": "mutex" } },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough",
-              "queue": { "backend": "spsc", "capacity": 32 } },
-            { "id": "b", "type": "video.passthrough",
-              "queue": { "backend": "latest", "capacity": 2 } },
-            { "id": "c", "type": "video.passthrough",
-              "queue": { "backend": "mutex", "capacity": 6 } }
-        ],
-        "edges": [ { "from": "a", "to": "b" }, { "from": "b", "to": "c" } ]
-    })";
-
-    mediafilter_graph graph;
-    std::string error;
-    CHECK(graph.loadFromJson(config, &error));
-    CHECK(graph.videoFilter("a")->queueBackend() == QueueBackend::Spsc);
-    CHECK_EQ(graph.videoFilter("a")->inputCapacity(), size_t(32));
-    CHECK(graph.videoFilter("b")->queueBackend() == QueueBackend::Latest);
-    CHECK(graph.videoFilter("b")->queuePolicy() == QueuePolicy::DropOldest);
-    CHECK_EQ(graph.videoFilter("b")->inputCapacity(), size_t(2));
-    CHECK(graph.videoFilter("c")->queueBackend() == QueueBackend::Mutex);
-    CHECK_EQ(graph.videoFilter("c")->inputCapacity(), size_t(6));
-
-    mediafilter_graph nodeBad;
-    error.clear();
-    const char* nodeBadConfig = R"({
-        "runtime": { "queue": { "backend": "mutex", "policy": "block" } },
-        "nodes": [ { "id": "a", "type": "video.passthrough",
-                     "queue": { "backend": "latest", "policy": "block" } } ],
-        "edges": []
-    })";
-    CHECK(!nodeBad.loadFromJson(nodeBadConfig, &error));
-    CHECK(!error.empty());
-}
-
-TEST_CASE(runtime_mpmc_multi_input)
-{
-    const char* config = R"({
-        "executor": { "profile": "serial" },
-        "runtime": { "mode": "throughput",
-                     "queue": { "capacity": 16, "policy": "block", "backend": "mpmc" } },
-        "nodes": [
-            { "id": "va", "type": "video.passthrough" },
-            { "id": "vb", "type": "video.passthrough" },
-            { "id": "mix", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "va", "to": "mix" }, { "from": "vb", "to": "mix" } ]
-    })";
-
-    mediafilter_graph graph;
-    std::string error;
-    CHECK(graph.loadFromJson(config, &error));
-    CHECK(graph.videoFilter("mix")->queueBackend() == QueueBackend::Mpmc);
-    CHECK(graph.videoFilter("va")->queueBackend() == QueueBackend::Mpmc);
-    CHECK(graph.start());
-
-    for (int i = 0; i < 100; ++i)
-    {
-        auto frame = makeVideoFrame();
-        while (graph.pushVideo("va", frame) == MF_ERR_BUSY)
-            std::this_thread::yield();
-        while (graph.pushVideo("vb", frame) == MF_ERR_BUSY)
-            std::this_thread::yield();
-
-        std::vector<VideoData::SPtr> outputs;
-        for (int attempts = 0; attempts < 1000 && outputs.empty(); ++attempts)
-        {
-            graph.pullVideo("mix", outputs, 8);
-            if (outputs.empty())
-                std::this_thread::yield();
-        }
-    }
-    graph.stop();
-}
-
 TEST_CASE(mediafilter_direct_process_and_produce)
 {
     mediafilter<VideoData> filter("direct");
@@ -459,6 +230,25 @@ TEST_CASE(mediafilter_direct_process_and_produce)
     CHECK_EQ(produced.size(), size_t(1));
     CHECK_EQ(source.outputCount(), size_t(0));
     CHECK_EQ(source.stats().produceCalls, uint64_t(1));
+}
+
+TEST_CASE(runtime_per_node_queue_policy_capacity)
+{
+    mediafilter_graph graph;
+    std::string error;
+    const char* config = R"({
+        "executor": { "profile": "serial" },
+        "nodes": [
+            { "id": "a", "type": "video.passthrough" },
+            { "id": "b", "type": "video.passthrough",
+              "queue": { "policy": "drop-oldest", "capacity": 2 } }
+        ],
+        "edges": [ { "from": "a", "to": "b" } ]
+    })";
+    CHECK(graph.loadFromJson(config, &error));
+    CHECK(graph.videoFilter("b")->queuePolicy() == QueuePolicy::DropOldest);
+    CHECK_EQ(graph.videoFilter("b")->inputCapacity(), size_t(2));
+    CHECK_EQ(graph.videoFilter("b")->outputCapacity(), size_t(2));
 }
 
 TEST_CASE(runtime_graph_owned_edge_pipeline)
@@ -695,7 +485,7 @@ TEST_CASE(runtime_graph_owned_latest_branch)
             { "id": "src", "type": "video.source",
               "params": { "width": 16, "height": 16, "fps": 1000, "frames": 10 } },
             { "id": "latest", "type": "video.passthrough",
-              "queue": { "backend": "latest", "capacity": 2 } },
+              "queue": { "policy": "drop-oldest", "capacity": 2 } },
             { "id": "block", "type": "video.passthrough" }
         ],
         "edges": [ { "from": "src", "to": "latest" }, { "from": "src", "to": "block" } ]
@@ -811,66 +601,6 @@ TEST_CASE(runtime_graph_owned_multi_input)
             std::this_thread::yield();
     }
     graph.stop();
-}
-
-TEST_CASE(runtime_auto_queue_backend)
-{
-    mediafilter_graph chain;
-    std::string error;
-    const char* chainConfig = R"({
-        "executor": { "profile": "serial" },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough" },
-            { "id": "b", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "a", "to": "b" } ]
-    })";
-    CHECK(chain.loadFromJson(chainConfig, &error));
-    CHECK(chain.videoFilter("a")->queueBackend() == QueueBackend::Spsc);
-
-    mediafilter_graph fanin;
-    const char* faninConfig = R"({
-        "executor": { "profile": "per-stage" },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough" },
-            { "id": "b", "type": "video.passthrough" },
-            { "id": "mix", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "a", "to": "mix" }, { "from": "b", "to": "mix" } ]
-    })";
-    CHECK(fanin.loadFromJson(faninConfig, &error));
-    CHECK(fanin.videoFilter("mix")->queueBackend() == QueueBackend::Mutex);
-
-    mediafilter_graph fanin4;
-    const char* fanin4Config = R"({
-        "executor": { "profile": "per-stage" },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough" },
-            { "id": "b", "type": "video.passthrough" },
-            { "id": "c", "type": "video.passthrough" },
-            { "id": "d", "type": "video.passthrough" },
-            { "id": "mix", "type": "video.passthrough" }
-        ],
-        "edges": [
-            { "from": "a", "to": "mix" }, { "from": "b", "to": "mix" },
-            { "from": "c", "to": "mix" }, { "from": "d", "to": "mix" }
-        ]
-    })";
-    CHECK(fanin4.loadFromJson(fanin4Config, &error));
-    CHECK(fanin4.videoFilter("mix")->queueBackend() == QueueBackend::Mpmc);
-
-    mediafilter_graph latest;
-    const char* latestConfig = R"({
-        "executor": { "profile": "serial" },
-        "runtime": { "queue": { "policy": "drop-oldest" } },
-        "nodes": [
-            { "id": "a", "type": "video.passthrough" },
-            { "id": "b", "type": "video.passthrough" }
-        ],
-        "edges": [ { "from": "a", "to": "b" } ]
-    })";
-    CHECK(latest.loadFromJson(latestConfig, &error));
-    CHECK(latest.videoFilter("a")->queueBackend() == QueueBackend::Latest);
 }
 
 TEST_CASE(media_clock_rate)

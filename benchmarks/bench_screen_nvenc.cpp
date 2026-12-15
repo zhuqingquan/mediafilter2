@@ -55,13 +55,12 @@ int main(int argc, char** argv)
     int frames = argc > 4 ? std::atoi(argv[4]) : 600;
     const char* backend = argc > 5 ? argv[5] : "auto";
     const char* profile = argc > 6 ? argv[6] : "serial";
-    const char* queueOwner = argc > 7 ? argv[7] : "node";
-    const char* queueBackend = argc > 8 ? argv[8] : "mutex";
+    const char* queueOwner = argc > 7 ? argv[7] : "graph";
 
     char config[2048];
     std::snprintf(config, sizeof(config), R"({
         "executor": { "profile": "%s" },
-        "runtime": { "queue": { "owner": "%s", "backend": "%s" } },
+        "runtime": { "queue": { "owner": "%s" } },
         "nodes": [
             { "id": "screen", "type": "video.screen",
               "params": { "width": %d, "height": %d, "fps": %d, "frames": %d, "buffers": 4,
@@ -70,7 +69,7 @@ int main(int argc, char** argv)
               "params": { "fps": %d, "bitrateKbps": 8000, "gop": 120 } }
         ],
         "edges": [ { "from": "screen", "to": "enc" } ]
-    })", profile, queueOwner, queueBackend, width, height, fps, frames, backend, fps);
+    })", profile, queueOwner, width, height, fps, frames, backend, fps);
 
     mediafilter_graph graph;
     std::string error;
@@ -96,9 +95,9 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    std::printf("screen capture + NVENC: %dx%d@%d, %d frames, backend=%s profile=%s owner=%s queue=%s\n",
+    std::printf("screen capture + NVENC: %dx%d@%d, %d frames, backend=%s profile=%s owner=%s\n",
                 screen->width(), screen->height(), screen->fps(), frames,
-                screen->backendName(), profile, queueOwner, queueBackend);
+                screen->backendName(), profile, queueOwner);
 
     std::vector<double> latencies;
     latencies.reserve(static_cast<size_t>(frames));

@@ -169,9 +169,9 @@ int main(int argc, char** argv)
     std::vector<Result> graphQueue;
     for (int i = 0; i < repetitions; ++i)
     {
-        std::printf("running node-spsc #%d\n", i + 1);
+        std::printf("running node-mutex #%d\n", i + 1);
         std::fflush(stdout);
-        nodeQueue.push_back(run(R"({ "capacity": 256, "policy": "block", "backend": "spsc" })", count));
+        nodeQueue.push_back(run(R"({ "capacity": 256, "policy": "block", "owner": "node" })", count));
         std::printf("running graph-owned #%d\n", i + 1);
         std::fflush(stdout);
         graphQueue.push_back(run(R"({ "capacity": 256, "policy": "block", "owner": "graph" })", count));
@@ -182,7 +182,7 @@ int main(int argc, char** argv)
 
     std::printf("\n3-node passthrough, serial, count=%d\n", count);
     std::printf("%-12s %12s %12s\n", "queue", "frames/s", "us/frame");
-    std::printf("%-12s %12.0f %12.3f\n", "node-spsc", node.fps, node.usPerFrame);
+    std::printf("%-12s %12.0f %12.3f\n", "node-mutex", node.fps, node.usPerFrame);
     std::printf("%-12s %12.0f %12.3f\n", "graph-owned", owned.fps, owned.usPerFrame);
     if (owned.usPerFrame > 0.0)
         std::printf("speedup: %.2fx\n", node.usPerFrame / owned.usPerFrame);
@@ -192,7 +192,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < repetitions; ++i)
     {
         nodeFanout.push_back(runFanout(
-            R"({ "capacity": 256, "policy": "block", "backend": "spsc" })", count));
+            R"({ "capacity": 256, "policy": "block", "owner": "node" })", count));
         ownedFanout.push_back(runFanout(
             R"({ "capacity": 256, "policy": "block", "owner": "graph", "shareFanout": true })",
             count));
@@ -201,7 +201,7 @@ int main(int argc, char** argv)
     const Result ownedFan = median(ownedFanout);
     std::printf("\n1->2 fanout, serial, count=%d source frames\n", count);
     std::printf("%-12s %12s %12s\n", "queue", "frames/s", "us/frame");
-    std::printf("%-12s %12.0f %12.3f\n", "node-spsc", nodeFan.fps, nodeFan.usPerFrame);
+    std::printf("%-12s %12.0f %12.3f\n", "node-mutex", nodeFan.fps, nodeFan.usPerFrame);
     std::printf("%-12s %12.0f %12.3f\n", "graph-owned", ownedFan.fps, ownedFan.usPerFrame);
     if (ownedFan.usPerFrame > 0.0)
         std::printf("speedup: %.2fx\n", nodeFan.usPerFrame / ownedFan.usPerFrame);

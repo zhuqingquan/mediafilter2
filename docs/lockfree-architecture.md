@@ -415,24 +415,15 @@ include/mediafilter2/lockfree/edge_queue.h
 `processFrame/emit` 直连 API 已完成；Graph-owned EdgeQueue 第一版已接管
 `serial/inline/per-stage + video + source/外部 push/pull + fanout + EOS` 的调度。
 
-当前完成的是**节点队列 SPSC/Latest 后端**，不是最终 Graph-owned EdgeQueue：
-
-- `runtime.queue.backend=spsc` 可让节点输入/输出队列使用 SPSC；
-- `runtime.queue.backend=latest` 使用 LatestSlot 实现 drop-oldest；
-- `runtime.queue.backend=mpmc` 使用 Vyukov MPMC，支持多上游 fan-in；
-- 节点级 `queue.backend/policy/capacity` 可覆盖全局策略（如 encoder block、
-  display latest）；
-- SPSC/Latest 仅 serial/inline/per-stage 且 in-degree<=1；多上游自动退回 mutex，
-  或显式使用 mpmc；
-- 外部 push/pull 必须单生产者/单消费者（SPSC/Latest）；
-- SPSC 不支持 drop-oldest，直播用 latest。
+节点侧 SPSC/Latest/MPMC 后端与 `queue.backend` 配置已经按复审建议移除；
+serial/inline/per-stage 默认走 Graph-owned EdgeQueue，`queue.owner=node` 只保留
+mutex legacy，pool 自动使用 node 路径。
 
 Graph-owned 路径已扩展到 audio（source/gain/passthrough、A/V 源、EOS）、
 边级策略/统计与 fanout clone/shareFanout；per-stage screen 已修复 source
-pacing，当前 58fps 与 node 路径持平。Graph-owned 简单链优化到约 1.4–1.5×（batch、末尾分支 move、统计默认关闭、
-edgeStats=false 的 plain 队列快路径）；
-LatestSlot 已补齐运行时 benchmark；默认 backend=auto（单输入 SPSC/Latest，
-2–3 上游 mutex，>=4 上游 mpmc）。
+pacing，当前 58fps 与 node 路径持平。Graph-owned 简单链优化到约 3.1–3.4×（对比 node-mutex；batch、末尾分支 move、
+edgeStats 默认关闭）；plain/timed 双队列已收敛为单一 TimedItem；
+LatestSlot 已补齐运行时 benchmark。
 
 ### Phase 3：节点去队列锁
 
@@ -509,8 +500,8 @@ Phase 1/2 的实测数据、限制和复现命令见
 - 3 节点 Graph：serial **4.88M vs 2.10M frames/s（2.33×）**，
   per-stage **3.49M vs 1.62M frames/s（2.15×）**；
 - 默认 mutex 路径在噪声范围内，无回退；
-- 当前完成节点队列 SPSC 后端与 LatestSlot 运行时接入；Graph-owned
-  EdgeQueue/MPMC 仍是后续阶段。
+- Graph-owned EdgeQueue 已成为 serial/inline/per-stage 默认路径；
+  node 路径只保留 mutex legacy。BufferPool 回退 mutex 池。
 
 ## 13. 参考
 

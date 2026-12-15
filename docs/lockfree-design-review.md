@@ -3,6 +3,11 @@
 > 日期：2026-12-15
 > 范围：PR 中引入的 SPSC/MPMC/LatestSlot、Graph-owned EdgeQueue、
 > per-node queue backend、edgeStats、BufferPool MPMC 空闲环、Clock seqlock。
+>
+> **实施状态（2026-12-15）**：已按本复审收敛——Graph-owned 成为
+> serial/inline/per-stage 默认路径；移除 `queue.backend/Auto`、per-node backend、
+> 节点侧 SPSC/Latest/MPMC 后端、plain/timed 双队列；抽出 `GraphEdgeQueue<T>`；
+> BufferPool 回退 mutex；测试 142/132。下文保留原始审查证据与判断。
 
 ## 1. 结论
 
@@ -27,7 +32,7 @@ mediafilter.h                1021 行
 executor.cpp                  626 行
 lockfree headers              619 行
 buffer_pool.cpp               234 行
-tests                         149 cases
+tests                         149 cases（审查时；收敛后 142）
 
 QueueBackend:: 引用             71 处
 if (m_graphOwner) 分支          15 处

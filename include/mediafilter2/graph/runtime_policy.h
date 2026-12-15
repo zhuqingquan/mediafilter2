@@ -66,11 +66,9 @@ struct RuntimePolicy
     /// 全局队列策略；节点可用 JSON 覆盖（后续扩展）
     QueuePolicy queuePolicy = QueuePolicy::Block;
 
-    /// 队列后端：mutex（兼容）或 spsc（单生产者/单消费者）
-    QueueBackend queueBackend = QueueBackend::Auto;
-
-    /// 队列所有权：Node（当前兼容）或 Graph（EdgeQueue）
-    QueueOwner queueOwner = QueueOwner::Node;
+    /// 队列所有权：Graph（主路径）或 Node（mutex legacy）
+    QueueOwner queueOwner = QueueOwner::Graph;
+    bool queueOwnerExplicit = false;
 
     /// fanout 是否共享同一帧。默认 false：除最后一个分支外 clone，
     /// 避免原地修改的 filter 互相污染；只读分支可显式开启零拷贝。

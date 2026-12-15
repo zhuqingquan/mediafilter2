@@ -298,7 +298,7 @@ screen --fanout--> enc -> file/stream
 | 零拷贝/帧池 | 有 | 有 | 有 | 有 | 有 |
 | 无锁 RingBuffer（Phase 1/2） | 部分 | 部分 | 部分 | 部分 | 已用于 screen 链 |
 | LatestSlot（drop-oldest） | 设计 | 已接运行时 | 已接运行时 | 设计 | 已接运行时 |
-| MPMC fan-in | 设计 | 部分 | 部分 | 部分 | 部分 |
+| MPMC fan-in | 原语保留 | Graph 用 per-edge SPSC merge | 原语保留 | Graph 用 per-edge SPSC merge | 原语保留 |
 | 节点级 queue 覆盖 | 部分 | 有 | 有 | 有 | 有 |
 | processFrame 直连 | 有 | 有 | 有 | 有 | 有 |
 | Graph-owned EdgeQueue（第一版） | 部分 | 部分 | 部分 | 部分 | 部分 |

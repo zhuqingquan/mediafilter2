@@ -48,21 +48,24 @@
 | `batch` | 8 | 每节点每次 process 的最大帧数 |
 | `queue.capacity` | 0 | >0 时覆盖所有节点输入/输出容量 |
 | `queue.policy` | `block` | `block` / `drop-oldest` / `drop-newest` |
-| `queue.backend` | `auto` | `auto` / `mutex` / `spsc` / `latest` / `mpmc` |
-| `queue.owner` | `node` | `node` / `graph`（Graph-owned EdgeQueue） |
+| `queue.owner` | `graph` | `graph`（默认主路径）/ `node`（mutex legacy）；pool 自动用 node |
 | `queue.shareFanout` | false | Graph-owned fanout 零拷贝共享；默认 clone 分支 |
 | `queue.edgeStats` | false | 开启才记录边级 pushed/popped/dropped/backpressure/延迟（Graph-owned） |
 
-`queue.owner=graph`：
+`queue.owner=graph`（默认，除非 pool 或显式 node）：
 
-- 每条边一个 SPSC EdgeQueue；
+- 每条边一个 `GraphEdgeQueue<T>`：block/drop-newest 用 SPSC，drop-oldest 用 LatestSlot；
 - Graph 直接调用节点的 `processFrame/produceFrame`，不经过节点内部队列；
-- 第一版支持：`serial/inline/per-stage`、video/audio、source、外部 push/pull、fanout、multi-input、EOS；
-- 边策略取下游节点的 `queue.policy/backend`：block/latest/drop-newest；
+- 支持：`serial/inline/per-stage`、video/audio、source、外部 push/pull、fanout、multi-input、EOS；
+- 边策略取下游节点的 `queue.policy`：block/latest/drop-newest；
 - fanout 默认 clone，`shareFanout=true` 时共享帧（只读分支使用）；
 - source pacing 以 produce 开始时间为基准，screen 阻塞采集不会叠加到下一帧间隔；
-- 只支持 `block`；source/per-stage/audio 后续扩展；
 - 外部 producer/consumer 必须各自单线程。
+
+`queue.owner=node`（legacy）：
+
+- 只保留 mutex 队列；
+- 用于 pool profile 或兼容旧 API。
 
 节点可覆盖全局队列设置：
 
@@ -70,43 +73,14 @@
 {
   "id": "display",
   "type": "video.display",
-  "queue": { "backend": "latest", "capacity": 2 }
+  "queue": { "policy": "drop-oldest", "capacity": 2 }
 }
 ```
 
-优先级：`节点 queue.*` > `runtime.queue.*` > 节点顶层
+优先级：`节点 queue.policy/capacity` > `runtime.queue.*` > 节点顶层
 `inputCapacity/outputCapacity`。`queue.capacity` 同时覆盖输入/输出容量；
 没有 `queue.capacity` 时保留节点独立的 `inputCapacity/outputCapacity`。
-
-`queue.backend=auto`：
-
-- 单输入（in-degree <= 1）且非 pool：`spsc`；`drop-oldest` 时用 `latest`；
-- 多上游 2–3：`mutex`；
-- 多上游 >=4：`mpmc`（4P1C 基准下 MPMC 略优于 mutex，node 输入只有一个消费者）；
-- 池：`mutex`（按上述入度规则处理 4+）；
-- MPMC 并非普适默认：2P/4P2C/4P4C 下 mutex 更快。
-
-`queue.backend=latest`：
-
-- 使用 `LatestSlot`（三缓冲）实现 drop-oldest，只保留最新帧；
-- 自动强制 `queue.policy=drop-oldest`；
-- 只允许 serial/inline/per-stage，且节点 in-degree <= 1；
-- 不保证 FIFO/帧数守恒，适合直播/预览；
-- 外部 producer/consumer 仍需各自单线程。
-
-`queue.backend=mpmc`：
-
-- 使用 Vyukov bounded MPMC，支持多上游 fan-in / 外部多线程 push；
-- 只支持 `block` / `drop-newest`，不支持 `drop-oldest`（用 latest）；
-- lock-free 非 wait-free；低竞争下 4P4C 可能慢于 mutex（见 benchmark）。
-
-`queue.backend=spsc` 当前限制：
-
-- 只允许 `serial` / `inline` / `per-stage`；
-- 只对 in-degree <= 1 的节点启用，多上游自动退回 mutex；
-- 外部 push/pull 必须各自单生产者/单消费者；
-- 不支持 `drop-oldest`（改用 `backend=latest` 的 LatestSlot 语义）；
-- 这是迁移 Phase 1/2 的原型，不是最终 Graph-owned EdgeQueue。
+`queue.backend` 已移除。
 
 P0 的 `playback.rate` 只改变**调度速度**；PTS 缩放、音频重采样/time-stretch、
 seek 仍属于 P1。

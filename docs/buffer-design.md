@@ -143,11 +143,11 @@ auto poolFrame = pool->acquireVideo(format);             // 池化 Host
 
 - 按 `Desc`（类型、像素/PCM 格式、宽高、stride）分桶；
 - `maxFreePerClass` 控制每类空闲上限，默认 8；
-- `acquire` 优先从该 desc 的 MPMC 指针空闲环复用，否则 `new MediaBuffer`；
-- `release`（引用归零）时 `recycle`：`resetForReuse()` 后 `try_push` 回环；
-- 空闲环满（`maxFreePerClass`）时直接 `delete`；
-- 空闲环是 `mpmc_ring<MediaBuffer*>`，sequence cell 避免 ABA，release 不拿池锁；
-- class 查找用 thread-local cache，仅格式变化/首次时拿控制面锁；
+- `acquire` 在池 mutex 下从该 desc 的空闲 vector 复用，否则 `new MediaBuffer`；
+- `release`（引用归零）时 `recycle`：`resetForReuse()` 后回空闲 vector；
+- 空闲达到 `maxFreePerClass` 时直接 `delete`；
+- MPMC 指针空闲环/TLS cache 经复审后已回退：并发收益约 17%，但引入分配抖动
+  和额外的生命周期复杂度；当前优先简单与稳定；
 - `trim(n)` 释放多余空闲 buffer；池析构时释放全部空闲 buffer。
 
 ### 4.2 池销毁与在途 buffer
@@ -388,7 +388,7 @@ BufferPtr b = frames.take(); // FIFO
 | `MediaBuffer` 引用计数 | 是 | `atomic` |
 | `MediaBuffer` 字段读写 | 否 | 发布前设置，发布后只读 |
 | `BufferPtr` 拷贝/析构 | 是 | 依赖 `MediaBuffer` 原子计数 |
-| `MediaBufferPool` | 是 | class map 控制面 mutex；空闲环/统计无锁 |
+| `MediaBufferPool` | 是 | 池 mutex；简单稳定 |
 | `LatestFrameBuffer` | 是 | mutex + condition_variable |
 | `TextureRef` | 是 | mutex；`lock/unlock` 非递归 |
 | `Surface` 后端 | 否 | 由具体后端约定，通常要求同一 context/线程 |
@@ -427,12 +427,12 @@ BufferPtr b = frames.take(); // FIFO
 | `test_async_frame_buffer.cpp` | FIFO/latest/takeLatest/drop-oldest/wait、并发无撕裂、统计守恒 |
 | `test_async_source.cpp` | Executor source worker + 帧池、图内 `video.async_source`、停止后不再产帧 |
 | `test_executor.cpp` | Executor 线程所有权、源 worker 数量、无线程节点、重启、输出背压 |
-| `test_runtime.cpp` | RuntimePolicy、Clock、队列策略、throughput/playback、EOS、SPSC backend |
+| `test_runtime.cpp` | RuntimePolicy、Clock、队列策略、throughput/playback、EOS、Graph-owned EdgeQueue |
 | `test_lockfree.cpp` | SPSC/MPMC RingBuffer、EdgeQueue、LatestSlot、压力测试 |
 | `test_cuda_surface.cpp` | H2D/D2H 往返、设备内存多阶段零拷贝（CUDA 可用时） |
 | `test_screen_nvenc.cpp` | 采集 slot/设备帧、XComposite 零拷贝编码计数、X11 预览节点 |
 
-当前总计 **149 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **139 个**（以构建输出为准）。
+当前总计 **142 个用例**（CUDA+X11 开启）；关闭 CUDA 为 **132 个**（以构建输出为准）。
 
 Sanitizer 范围：
 

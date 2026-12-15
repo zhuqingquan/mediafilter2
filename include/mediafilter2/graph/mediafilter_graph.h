@@ -226,6 +226,55 @@ private:
         int64_t enqueueUs = 0;
     };
 
+    /// Graph-owned 边/外部端口的统一队列：FIFO SPSC 或 LatestSlot。
+    template <typename Item>
+    struct GraphEdgeQueue
+    {
+        std::unique_ptr<spsc_ring<Item>> ring;
+        std::unique_ptr<latest_slot<Item>> latest;
+
+        void init(QueuePolicy policy, size_t capacity)
+        {
+            if (policy == QueuePolicy::DropOldest)
+                latest.reset(new latest_slot<Item>());
+            else
+                ring.reset(new spsc_ring<Item>(capacity));
+        }
+
+        bool hasSpace(size_t capacity) const
+        {
+            return !ring || ring->size() < capacity;
+        }
+
+        size_t size() const { return ring ? ring->size() : 0; }
+        bool hasNew() const { return latest && latest->hasNew(); }
+        size_t count() const { return size() + (hasNew() ? 1 : 0); }
+
+        bool push(Item item, bool& dropped)
+        {
+            if (latest)
+            {
+                dropped = latest->publish(std::move(item));
+                return true;
+            }
+            if (ring)
+            {
+                const bool ok = ring->try_push(std::move(item));
+                dropped = !ok;
+                return ok;
+            }
+            dropped = true;
+            return false;
+        }
+
+        bool pop(Item& item)
+        {
+            if (latest)
+                return latest->take(item);
+            return ring && ring->try_pop(item);
+        }
+    };
+
     struct EdgeCounters;
 
     struct Node
@@ -244,8 +293,6 @@ private:
         size_t inputCapacity  = 8;
         size_t outputCapacity = 8;
 
-        bool hasQueueBackend = false;
-        QueueBackend queueBackend = QueueBackend::Mutex;
         bool hasQueuePolicy = false;
         QueuePolicy queuePolicy = QueuePolicy::Block;
         bool hasQueueCapacity = false;
@@ -259,18 +306,10 @@ private:
         std::vector<size_t> inEdges;
         std::vector<size_t> outEdges;
         size_t inputCursor = 0;
-        std::unique_ptr<spsc_ring<VideoItem>> externalInput;
-        std::unique_ptr<spsc_ring<VideoItem>> externalOutput;
-        std::unique_ptr<latest_slot<VideoItem>> externalInputLatest;
-        std::unique_ptr<latest_slot<VideoItem>> externalOutputLatest;
-        std::unique_ptr<spsc_ring<VideoPtr>> externalInputPlain;
-        std::unique_ptr<spsc_ring<VideoPtr>> externalOutputPlain;
-        std::unique_ptr<spsc_ring<AudioPtr>> externalInputAudioPlain;
-        std::unique_ptr<spsc_ring<AudioPtr>> externalOutputAudioPlain;
-        std::unique_ptr<spsc_ring<AudioItem>> externalInputAudio;
-        std::unique_ptr<spsc_ring<AudioItem>> externalOutputAudio;
-        std::unique_ptr<latest_slot<AudioItem>> externalInputAudioLatest;
-        std::unique_ptr<latest_slot<AudioItem>> externalOutputAudioLatest;
+        GraphEdgeQueue<VideoItem> externalInput;
+        GraphEdgeQueue<VideoItem> externalOutput;
+        GraphEdgeQueue<AudioItem> externalInputAudio;
+        GraphEdgeQueue<AudioItem> externalOutputAudio;
         std::shared_ptr<EdgeCounters> externalInputStats;
         std::shared_ptr<EdgeCounters> externalOutputStats;
         std::vector<VideoPtr> edgeScratch;  ///< Graph-owned 路径复用输出缓冲
@@ -303,12 +342,8 @@ private:
         size_t capacity = 1;
         QueuePolicy policy = QueuePolicy::Block;
         std::shared_ptr<EdgeCounters> stats;
-        std::unique_ptr<spsc_ring<VideoItem>> video;
-        std::unique_ptr<latest_slot<VideoItem>> latest;
-        std::unique_ptr<spsc_ring<VideoPtr>> videoPlain;
-        std::unique_ptr<spsc_ring<AudioItem>> audio;
-        std::unique_ptr<latest_slot<AudioItem>> audioLatest;
-        std::unique_ptr<spsc_ring<AudioPtr>> audioPlain;
+        GraphEdgeQueue<VideoItem> video;
+        GraphEdgeQueue<AudioItem> audio;
     };
 
     static constexpr int    kSourcePollIntervalMs = 5;  ///< 有源节点时的轮询间隔
